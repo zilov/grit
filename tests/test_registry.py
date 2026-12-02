@@ -112,44 +112,6 @@ def test_done_tickets_limit(reg):
     assert len(done) == 3
 
 
-def test_append_step_and_get_steps(reg, tmp_path):
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
-
-    record = {
-        "step": "pretext_to_asm",
-        "timestamp": "2026-07-01T10_00_00",
-        "status": "success",
-        "run_dir": str(workdir / "pretext_to_asm" / "2026-07-01T10_00_00"),
-        "job_id": None,
-        "outputs": {"hap1_fa": "/path/to/hap1.fa"},
-    }
-    seed_step(workdir, record)
-
-    steps = steps_of(workdir)
-    assert len(steps) == 1
-    assert steps[0]["step"] == "pretext_to_asm"
-    assert steps[0]["outputs"]["hap1_fa"] == "/path/to/hap1.fa"
-
-
-def test_get_steps_filtered_by_name(reg, tmp_path):
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
-
-    seed_step(workdir, {"step": "setup_curation", "status": "success"})
-    seed_step(workdir, {"step": "pretext_to_asm", "status": "success"})
-
-    assert len(steps_of(workdir, "setup_curation")) == 1
-    assert len(steps_of(workdir, "pretext_to_asm")) == 1
-    assert len(steps_of(workdir)) == 2
-
-
-def test_get_steps_unknown_workdir(reg, tmp_path):
-    assert steps_of(tmp_path / "nonexistent") == []
-
-
 def test_finish_for_a_missing_workdir_warns_and_writes_nothing(reg, tmp_path, caplog):
     import logging
 
@@ -183,8 +145,8 @@ def test_record_job_appends_a_started_record_with_the_job_id(reg, tmp_path):
     assert [(s["status"], s["job_id"]) for s in steps] == [("started", None), ("started", "99999")]
 
 
-def test_refresh_statuses_reads_from_steps_array(reg, tmp_path):
-    """refresh_statuses re-derives status from the registry steps array."""
+def test_refresh_statuses_reads_the_workdir_history(reg, tmp_path):
+    """refresh_statuses re-derives status from the workdir's runs.jsonl."""
     workdir = tmp_path / "work"
     workdir.mkdir()
     reg.add_ticket("RC-1234", "xbTest1", "species", workdir)

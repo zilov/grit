@@ -4,7 +4,7 @@ import pytest
 
 from grit.core.registry import RegistryManager
 from grit.core.run_tracker import RunTracker
-from tests.conftest import seed_step, steps_of
+from tests.conftest import steps_of
 
 
 @pytest.fixture
@@ -246,32 +246,6 @@ def test_untrack_undo(tracker):
     tracker.finish("pretext_to_asm", r1, "success", outputs={"fa": "/path/to/r1.fa"})
     assert tracker.latest_run_dir("pretext_to_asm") == r1
     assert tracker.get_output("pretext_to_asm", "fa") == "/path/to/r1.fa"
-
-
-def test_history_reads_from_registry(tmp_path, reg):
-    """RunTracker.history() is a pure view over RegistryManager.get_steps()."""
-    workdir = tmp_path / "workdir"
-    workdir.mkdir()
-    reg.add_ticket("RC-9999", "xbTest1", "species", workdir)
-    seed_step(
-        workdir,
-        {
-            "step": "pretext_to_asm",
-            "timestamp": "2026-07-01T10_00_00",
-            "status": "success",
-            "run_dir": str(workdir / "pretext_to_asm" / "2026-07-01T10_00_00"),
-            "job_id": None,
-        },
-    )
-
-    tracker = RunTracker(workdir, registry=reg)
-
-    steps = tracker.history("pretext_to_asm")
-    assert len(steps) == 1
-    assert steps[0]["status"] == "success"
-
-    all_steps = tracker.history()
-    assert len(all_steps) == 1
 
 
 def test_verify_outputs_hic_remapping_hap3_uses_the_hap2_manifest(tracker):
