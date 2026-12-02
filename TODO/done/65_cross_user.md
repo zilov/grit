@@ -1,6 +1,6 @@
 # TODO 65: Work on a colleague's ticket (`--user/-U <username>`, `grit fork`)
 
-Status: phases 1-2 done (branch `feat/cross-user`), phase 3 in progress.
+Status: done (branch `feat/cross-user`).
 The flag is `--user/-U`: `-u` was already `--untracked`.
 
 ## Problem
@@ -109,6 +109,16 @@ while I iterate, and nothing I run can reach her canonicals.
   run's start record for tol_id and prefixes.
 - The sweep skip lives in `RunTracker.pending_jobs()`, so both
   `_refresh_pending_jobs` and `status`'s fallback get it.
+
+### As built (phase 3)
+
+- `grit fork` is a plain command (`-t`, `-U` required, `--workdir`
+  required), reusing `setup`'s `_check_workdir_override` (new folder, lustre).
+- finalize-qc's NFS map copy (`curated_pretext_maps_nfs`, a shared dir) is
+  redirected too, to `PATH/curated/pretext_maps/`; `fork` pre-creates the
+  two-level `<c>_fork/<c>_fork/` dir `_resolve_nfs_dest` globs for.
+- No Jira writes exist yet (TODO 64); when they land they must check
+  `ctx.forked_from` too.
 
 ### Open questions
 

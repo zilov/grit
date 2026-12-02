@@ -325,7 +325,12 @@ the registry from compute nodes again, that needs a lock (`TODO/done/63_registry
   record (which carries `tol_id` and `hap{1,2}_prefix`) for a workdir missing
   from the registry, and `pending_jobs()` skips records whose `user` isn't the
   caller — LSF's answer about someone else's job is not evidence. `setup` and
-  `--dry-run` refuse it. See `TODO/65_cross_user.md`.
+  `--dry-run` refuse it. `grit fork -t X -U alice --workdir PATH` copies her
+  `runs.jsonl` into a new workdir and registers X in *my* registry with
+  `workdir_override` + `forked_from`; `from_ticket` then points
+  `assembly_curated_dir`/`curated_pretext_maps_nfs` into `PATH/curated/` and
+  `pp` refuses (`ctx.forked_from`) — her recorded paths are only read. See
+  `TODO/done/65_cross_user.md`.
 - **No global state** — everything flows through `ctx`
 - **`print_only` everywhere** — every step respects `ctx.print_only`; `_run()` enforces it
 - **`--dry-run`** — a separate mode from `print_only`, for exercising step-sequencing/

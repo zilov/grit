@@ -105,6 +105,7 @@ class CurationContext:
     bsub_ram: int | None = None  # if set, overrides a step's default LSF memory limit (MB)
     chromosome_list_files: int | None = None  # Jira "Chromosome list files"; None if unset/no Jira
     foreign: bool = False  # another curator's ticket (`--user`): no registry read or written
+    forked_from: str | None = None  # `grit fork`: the curator whose ticket this copies
 
     # --- raw data ---
     yaml_data: dict[str, Any] = field(default_factory=dict)
@@ -333,6 +334,14 @@ class CurationContext:
             yaml_path=yaml_path,
             workdir=workdir_override,
         )
+        forked_from = entry.get("forked_from")
+        if forked_from:  # a fork never publishes over its source's release or maps
+            ctx = replace(
+                ctx,
+                assembly_curated_dir=ctx.workdir / "curated" / ctx.assembly_curated_dir.name,
+                curated_pretext_maps_nfs=ctx.workdir / "curated" / "pretext_maps",
+                forked_from=forked_from,
+            )
         return replace(ctx, chromosome_list_files=chr_lists, foreign=bool(owner))
 
 

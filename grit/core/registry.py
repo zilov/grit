@@ -114,6 +114,7 @@ class RegistryManager:
         hap1_prefix: str = "hap1",
         hap2_prefix: str = "hap2",
         workdir_override: bool = False,
+        forked_from: str | None = None,
     ) -> None:
         """
         Add or update a ticket entry in the registry.
@@ -146,6 +147,7 @@ class RegistryManager:
                     "hap1_prefix": hap1_prefix,
                     "hap2_prefix": hap2_prefix,
                     **({"workdir_override": True} if workdir_override else {}),
+                    **({"forked_from": forked_from} if forked_from else {}),
                 }
             )
             log.info("Registry: added ticket %s (%s)", ticket_id, tol_id)

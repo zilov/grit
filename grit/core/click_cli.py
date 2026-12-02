@@ -466,6 +466,59 @@ def retrack_cmd(ctx, ticket, run, user):
 cli.add_command(retrack_cmd)
 
 
+@cli.command("fork")
+@_TICKET_OPTION
+@click.option("--user", "-U", required=True, metavar="USERNAME", help="Whose ticket to copy.")
+@click.option(
+    "--workdir",
+    required=True,
+    type=click.Path(path_type=Path),
+    help="New folder for your copy; every later command on the ticket uses it.",
+)
+@click.pass_context
+def fork_cmd(ctx, ticket, user, workdir):
+    """Copy a colleague's ticket history into a workdir of yours, to debug on their data.
+
+    Their files are only read; your runs, and finalize-qc's curated copy, stay in WORKDIR.
+    """
+    from grit.core.registry import RegistryManager
+    from grit.core.run_tracker import RUNS_FILE, append_record, read_records
+    from grit.steps.pre_curation.setup import _check_workdir_override
+    from grit.utils.output import print_done
+
+    if getattr(ctx.obj, "dry_run", False):
+        raise click.UsageError("--dry-run is not supported for 'fork'.")
+    reg = RegistryManager()
+    if reg.find_ticket(ticket):
+        raise click.UsageError(f"{ticket} is already in your registry; it can't be forked over.")
+    workdir = _check_workdir_override(reg, ticket, workdir)
+    src = CurationContext.from_ticket(
+        ticket,
+        load_user_config(Path(ctx.obj.config_path)),
+        yaml_override=load_yaml_override(ctx.obj),
+        print_only=True,
+        owner=user,
+    )
+    records = read_records(src.workdir / ".grit" / RUNS_FILE)
+    (workdir / ".grit").mkdir(parents=True)
+    # finalize-qc's map destination, two levels like the NFS tree it stands in for
+    tol = src.tol_id
+    (workdir / "curated" / "pretext_maps" / f"{tol[0]}_fork" / f"{tol[1]}_fork").mkdir(parents=True)
+    for record in records:
+        append_record(workdir / ".grit" / RUNS_FILE, record)
+    reg.add_ticket(
+        ticket,
+        src.tol_id,
+        src.species,
+        workdir,
+        hap1_prefix=src.hap1_prefix,
+        hap2_prefix=src.hap2_prefix,
+        workdir_override=True,
+        forked_from=user,
+    )
+    print_done(f"Forked {user}'s {ticket}: {len(records)} records → {workdir}")
+
+
 @cli.command("done")
 @_TICKET_OPTION
 @click.pass_context

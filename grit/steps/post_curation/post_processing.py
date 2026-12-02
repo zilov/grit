@@ -63,6 +63,10 @@ def run_post_processing(ctx: CurationContext) -> None:
     print_step_header(ctx.ticket_id, ctx.tol_id, "Post-processing")
 
     require_workdir(ctx)
+    if ctx.forked_from:
+        raise click.UsageError(
+            f"{ctx.ticket_id} is a fork of {ctx.forked_from}'s ticket; only they can run pp."
+        )
     _refuse_chr_lists_against_jira(ctx)
 
     run_dir = (
