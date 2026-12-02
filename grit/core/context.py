@@ -104,6 +104,7 @@ class CurationContext:
     untracked: bool = False  # if True, tracker.start() marks runs as non-canonical
     bsub_ram: int | None = None  # if set, overrides a step's default LSF memory limit (MB)
     chromosome_list_files: int | None = None  # Jira "Chromosome list files"; None if unset/no Jira
+    foreign: bool = False  # another curator's ticket (`--user`): no registry read or written
 
     # --- raw data ---
     yaml_data: dict[str, Any] = field(default_factory=dict)
@@ -199,12 +200,15 @@ class CurationContext:
                 workdir,
                 print_only=print_only,
                 registry=RegistryManager(registry_dir=dry_run_root()),
+                hap_prefixes=(hap1_prefix, hap2_prefix),
             )
         else:
             workdir = workdir or _derive_workdir(
                 assembly_draft_dir.parent, cfg.username, tol_id, release_version
             )
-            tracker = RunTracker(workdir, print_only=print_only)
+            tracker = RunTracker(
+                workdir, print_only=print_only, hap_prefixes=(hap1_prefix, hap2_prefix)
+            )
 
         return cls(
             ticket_id=ticket_id,
@@ -250,17 +254,25 @@ class CurationContext:
         bsub_ram: int | None = None,
         refresh_jira: bool = False,
         workdir_override: Path | None = None,
+        owner: str | None = None,
     ) -> "CurationContext":
         """
         Build context from the registry's cached Jira fields, else Jira (or yaml_override).
+
+        With *owner* (another curator's username) the workdir is theirs and no registry
+        is read or written.
         """
+        if owner:
+            if dry_run:
+                raise click.UsageError("--user and --dry-run can't be combined.")
+            user_config = {**user_config, "username": owner}
         cfg = UserConfig.from_dict(user_config)
 
         from grit.core.registry import RegistryManager
 
         yaml_path: Path | None = None
         registry = RegistryManager.for_run(dry_run)
-        entry = registry.find_ticket(ticket_id) or {}
+        entry = {} if owner else registry.find_ticket(ticket_id) or {}
         cached = None if (refresh_jira or yaml_override is not None) else entry.get("jira")
         if workdir_override is None and entry.get("workdir_override"):
             workdir_override = Path(entry["workdir"])
@@ -297,7 +309,7 @@ class CurationContext:
 
             raw_yaml_path = jira_issue.get_custom_field("yaml")
             yaml_path = Path(raw_yaml_path) if raw_yaml_path else None
-            if yaml_path:  # a YAML kept only as an attachment can't be cached
+            if yaml_path and not owner:  # a YAML kept only as an attachment can't be cached
                 registry.cache_jira(
                     ticket_id,
                     {
@@ -321,7 +333,7 @@ class CurationContext:
             yaml_path=yaml_path,
             workdir=workdir_override,
         )
-        return replace(ctx, chromosome_list_files=chr_lists)
+        return replace(ctx, chromosome_list_files=chr_lists, foreign=bool(owner))
 
 
 def _jira_int(raw: Any) -> int | None:

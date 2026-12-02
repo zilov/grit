@@ -13,6 +13,7 @@ import rich_click as click
 import yaml
 from rich.logging import RichHandler
 
+from grit.core.base_command import USER_OPTION_HELP
 from grit.core.context import CurationContext
 from grit.core.registry import complete_ticket
 from grit.utils.output import console
@@ -45,6 +46,7 @@ class GlobalState:
         logging_level: str = "INFO",
         untracked: bool = False,
         bsub_ram: int | None = None,
+        user: str | None = None,
     ):
         self.verbose = verbose
         self.config_path = config_path or Path.home() / ".grit" / "grit_curation_config.yaml"
@@ -55,6 +57,7 @@ class GlobalState:
         self.logging_level = logging_level
         self.untracked = untracked
         self.bsub_ram = bsub_ram
+        self.user = user
 
 
 @click.group()
@@ -132,6 +135,7 @@ def build_context(
         bsub_ram=getattr(state, "bsub_ram", None),
         refresh_jira=refresh_jira,
         workdir_override=workdir,
+        owner=getattr(state, "user", None),
     )
 
 
@@ -174,6 +178,8 @@ from grit.steps.pre_curation.microchromosome_second_shot import (  # noqa: E402
 from grit.steps.pre_curation.setup import setup_cmd  # noqa: E402
 from grit.steps.pre_curation.sex_matcher import sex_matcher_cmd  # noqa: E402
 
+_USER_OPTION = click.option("--user", "-U", default=None, metavar="USERNAME", help=USER_OPTION_HELP)
+
 
 @cli.command("init")
 def init_cmd():
@@ -209,13 +215,28 @@ def init_cmd():
     shell_complete=complete_ticket,
     help="Ticket ID or ToL ID for per-ticket step history.",
 )
+@_USER_OPTION
 @click.pass_context
-def status_cmd(ctx, ticket):
+def status_cmd(ctx, ticket, user):
     """Show status of active curation tickets, or step history for a specific ticket."""
     from grit.core.registry import RegistryManager
     from grit.core.status import show_global_status, show_ticket_history
 
     registry = RegistryManager.for_run(getattr(ctx.obj, "dry_run", False))
+    if user:
+        # read-only: no registry, no bjobs sweep
+        if not ticket:
+            raise click.UsageError("--user needs --ticket; their ticket list is unreadable.")
+        if getattr(ctx.obj, "dry_run", False):  # show_ticket_history swallows ctx errors
+            raise click.UsageError("--user and --dry-run can't be combined.")
+        show_ticket_history(
+            registry,
+            ticket,
+            load_user_config(Path(ctx.obj.config_path)),
+            yaml_override=load_yaml_override(ctx.obj),
+            owner=user,
+        )
+        return
     if ticket:
         ticket = registry.resolve_ticket(ticket)
     registry.refresh_statuses()
@@ -261,8 +282,12 @@ def state_update_cmd(workdir, step, run_dir, status, job_id, untracked):
     tracker = RunTracker(workdir_path)
     outputs = None
     if status == "success":
-        ticket = RegistryManager().find_ticket_by_workdir(workdir_path)
-        tol_id = ticket.get("tol_id", "") if ticket else ""
+        # a colleague's workdir (`--user`) isn't in my registry; the start record knows
+        ticket = RegistryManager().find_ticket_by_workdir(workdir_path) or next(
+            (r for r in tracker.history(step) if r.get("run_dir") == run_dir and r.get("tol_id")),
+            {},
+        )
+        tol_id = ticket.get("tol_id", "")
         complete, found = (
             finished_run_outputs(
                 tracker,
@@ -334,11 +359,19 @@ cli.add_command(cleanup_cmd)
 cli.add_command(tutorial_cmd)
 
 
-def _resolve_tracker(ctx, ticket):
+def _resolve_tracker(ctx, ticket, user=None):
     """Return the RunTracker for *ticket*, honoring --dry-run's isolated registry."""
     from grit.core.registry import RegistryManager
     from grit.core.run_tracker import RunTracker
 
+    if user:
+        return CurationContext.from_ticket(
+            ticket,
+            load_user_config(Path(ctx.obj.config_path)),
+            yaml_override=load_yaml_override(ctx.obj),
+            dry_run=getattr(ctx.obj, "dry_run", False),
+            owner=user,
+        ).tracker
     reg = RegistryManager.for_run(getattr(ctx.obj, "dry_run", False))
     ticket = reg.resolve_ticket(ticket)
     entry = reg.find_ticket(ticket)
@@ -349,11 +382,11 @@ def _resolve_tracker(ctx, ticket):
     return RunTracker(workdir, registry=reg)
 
 
-def _resolve_run(ctx, ticket: str, run: str):
+def _resolve_run(ctx, ticket: str, run: str, user: str | None = None):
     """Return (tracker, step, run_dir) for the run whose ID starts with *run*."""
     from grit.core.run_tracker import run_id
 
-    tracker = _resolve_tracker(ctx, ticket)
+    tracker = _resolve_tracker(ctx, ticket, user)
     runs = {(r["step"], r["run_dir"]) for r in tracker.history() if r.get("run_dir")}
     matches = sorted((s, rd) for s, rd in runs if run_id(rd).startswith(run))
     if len(matches) != 1:
@@ -379,13 +412,14 @@ _RUN_OPTION = click.option(
 @cli.command("untrack")
 @_TICKET_OPTION
 @_RUN_OPTION
+@_USER_OPTION
 @click.pass_context
-def untrack_cmd(ctx, ticket, run):
+def untrack_cmd(ctx, ticket, run, user):
     """Mark a run as non-canonical. Undo with `grit retrack`."""
     from grit.core.run_tracker import run_id
     from grit.utils.output import print_done
 
-    tracker, step, run_dir = _resolve_run(ctx, ticket, run)
+    tracker, step, run_dir = _resolve_run(ctx, ticket, run, user)
     tracker.untrack(step, run_dir)
     latest = tracker.latest_run_dir(step)
     hint = (
@@ -402,8 +436,9 @@ cli.add_command(untrack_cmd)
 @cli.command("retrack")
 @_TICKET_OPTION
 @_RUN_OPTION
+@_USER_OPTION
 @click.pass_context
-def retrack_cmd(ctx, ticket, run):
+def retrack_cmd(ctx, ticket, run, user):
     """Promote an untracked run back to canonical.
 
     Works whether the run was marked untracked after the fact (`grit untrack`)
@@ -412,7 +447,7 @@ def retrack_cmd(ctx, ticket, run):
     from grit.core.run_tracker import run_id
     from grit.utils.output import print_done
 
-    tracker, step, run_dir = _resolve_run(ctx, ticket, run)
+    tracker, step, run_dir = _resolve_run(ctx, ticket, run, user)
     own = [r for r in tracker.history(step) if r.get("run_dir") == str(run_dir)]
     if own[-1].get("status") != "untracked":
         raise click.UsageError(f"Run {run_id(run_dir)} ({step}) is not untracked.")

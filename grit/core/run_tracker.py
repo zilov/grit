@@ -125,8 +125,10 @@ class RunTracker:
         *,
         print_only: bool = False,
         registry: "RegistryManager | None" = None,
+        hap_prefixes: tuple[str, str] | None = None,
     ) -> None:
         self.workdir = workdir
+        self.hap_prefixes = hap_prefixes
         self.grit_dir = workdir / ".grit"
         self.runs_path = self.grit_dir / RUNS_FILE
         self.print_only = print_only
@@ -182,6 +184,9 @@ class RunTracker:
                     "run_dir": str(run_dir),
                     "job_id": None,
                     "cluster": lsf_cluster(),
+                    # lets `_state-update` finish a run on a workdir missing from this
+                    # user's registry (`--user`)
+                    **dict(zip(("hap1_prefix", "hap2_prefix"), self.hap_prefixes or ())),
                 }
             )
             log.debug("Run started: step=%s run_dir=%s untracked=%s", step, run_dir, untracked)
@@ -330,8 +335,10 @@ class RunTracker:
 
         Excludes entries where a later terminal entry (success/failed/untracked) already
         exists for the same (step, run_dir) — prevents re-resolving finished jobs
-        on every `grit status` call.
+        on every `grit status` call — and jobs another user submitted: LSF's answer
+        about them isn't evidence, and their own epilogue records the outcome.
         """
+        me = getpass.getuser()
         all_records = self.history()
         terminal = {"success", "failed", "untracked"}
         latest: dict[tuple, str] = {}
@@ -343,6 +350,7 @@ class RunTracker:
             for r in all_records
             if r.get("status") == "started"
             and r.get("job_id")
+            and r.get("user", me) == me
             and latest.get((r.get("step"), r.get("run_dir"))) not in terminal
         ]
 

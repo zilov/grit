@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import getpass
 from pathlib import Path
 
 from rich.table import Table
@@ -453,24 +454,22 @@ def show_ticket_history(
     user_config: dict,
     dry_run: bool = False,
     yaml_override: dict | None = None,
+    owner: str | None = None,
 ) -> None:
     """Print per-step run history and curation results for a single ticket.
 
     *yaml_override*, when set (from the group-level ``--yaml FILE`` option),
     bypasses the real Jira fetch when building the CurationContext — required
     for a synthetic dry-run ticket that has no real Jira issue to look up.
+    *owner*, another curator's username, reads their workdir instead of the
+    registry and writes nothing (no bjobs sweep).
     """
     from grit.core.run_tracker import RunTracker, run_id
     from grit.utils.helpers import _check_bjobs, lsf_cluster
 
-    ticket = registry.find_ticket(ticket_id)
-    if ticket is None:
+    ticket = None if owner else registry.find_ticket(ticket_id)
+    if ticket is None and not owner:
         console.print(f"[red]Ticket {ticket_id} not found in registry.[/red]")
-        return
-
-    workdir = Path(ticket["workdir"])
-    if not workdir.exists():
-        console.print(f"[yellow]Workdir not found: {workdir}[/yellow]")
         return
 
     # Build CurationContext for summary + canonical files (requires Jira access
@@ -489,9 +488,24 @@ def show_ticket_history(
             yaml_override=yaml_override,
             print_only=not dry_run,
             dry_run=dry_run,
+            owner=owner,
         )
     except Exception as exc:
         console.print(f"[dim]Could not build curation context: {exc}[/dim]")
+
+    if owner:
+        if ctx is None:
+            return
+        ticket = {
+            "workdir": str(ctx.workdir),
+            "tol_id": ctx.tol_id,
+            "hap1_prefix": ctx.hap1_prefix,
+            "hap2_prefix": ctx.hap2_prefix,
+        }
+    workdir = Path(ticket["workdir"])
+    if not workdir.exists():
+        console.print(f"[yellow]Workdir not found: {workdir}[/yellow]")
+        return
 
     canonical_index: dict[str, list[tuple[str, str]]] = {}
     canonical_haps: list[str] = []
@@ -514,8 +528,14 @@ def show_ticket_history(
     history = tracker.history()
     tol_id = ticket.get("tol_id", "")
 
-    # Poll bjobs for any pending jobs
-    pending = tracker.pending_jobs()
+    if not history:
+        console.print(
+            f"[dim]No step history in {workdir} (last run before grit 0.7.0?); "
+            "canonical files above come from the filesystem.[/dim]"
+        )
+
+    # Poll bjobs for any pending jobs (never on someone else's ticket: read-only)
+    pending = [] if owner else tracker.pending_jobs()
     live_job_statuses: dict[str, str] = {}
     if pending:
         job_ids = [r["job_id"] for r in pending if r.get("job_id")]
@@ -570,6 +590,11 @@ def show_ticket_history(
     table.add_column("Status")
     table.add_column("Canonical", justify="center", no_wrap=True)
     table.add_column("Job ID")
+    # who started each run, shown once someone other than the ticket's owner has
+    ticket_owner = ctx.username if ctx else getpass.getuser()
+    show_by = any(r.get("user", ticket_owner) != ticket_owner for r in history)
+    if show_by:
+        table.add_column("By")
 
     memlimit_steps: list[str] = []
 
@@ -648,6 +673,7 @@ def show_ticket_history(
                 f"[{style}]{status}[/{style}]" if style else status,
                 canonical_mark,
                 job_id,
+                *([entry.get("user", "")] if show_by else []),
             )
 
     agp_files = sorted(workdir.glob(f"{tol_id}*.pretext.agp_1"), key=lambda p: p.stat().st_mtime)

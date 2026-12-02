@@ -4,6 +4,7 @@ Test fixtures for grit.
 mock_ctx — ready-made CurationContext built from test YAML without accessing Jira/NFS/Lustre.
 """
 
+import os
 import re as _re
 from pathlib import Path as _Path
 
@@ -22,6 +23,14 @@ def _wide_console(monkeypatch):
     from grit.utils.output import console
 
     monkeypatch.setattr(console, "width", 120)
+
+
+@pytest.fixture(autouse=True)
+def _umask_022():
+    """Run every test under umask 022, so bsub commands don't depend on the runner's umask."""
+    old = os.umask(0o022)
+    yield
+    os.umask(old)
 
 
 @pytest.fixture(autouse=True)

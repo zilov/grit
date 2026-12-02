@@ -191,6 +191,10 @@ def _submit_bsub(
     *epilogue_cmd*: when provided, appended as ``-Ep '...'`` so LSF runs it
     after the job completes. Typically used to call ``grit _state-update``.
     """
+    mask = os.umask(0)
+    os.umask(mask)
+    if mask == 0o002:  # `--user` sets it: the job's files must stay group-writable
+        inner_cmd = f"umask 002 && {inner_cmd}"
     epilogue_part = f" -Ep {shlex.quote(epilogue_cmd)}" if epilogue_cmd else ""
     bsub_cmd = f'bsub{epilogue_part} {bsub_opts} "{inner_cmd}"'
     output = _run(bsub_cmd, print_only)

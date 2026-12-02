@@ -95,7 +95,8 @@ def run_post_processing(ctx: CurationContext) -> None:
                 ctx.tracker.finish("post_processing", run_dir, "success", untracked=ctx.untracked)
             from grit.core.registry import RegistryManager
 
-            RegistryManager().mark_done(ctx.ticket_id)
+            if not ctx.foreign:  # the owner's next `grit status` marks theirs done
+                RegistryManager().mark_done(ctx.ticket_id)
         except subprocess.CalledProcessError:
             if ctx.tracker and run_dir:
                 ctx.tracker.finish("post_processing", run_dir, "failed", untracked=ctx.untracked)

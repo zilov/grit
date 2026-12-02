@@ -316,6 +316,16 @@ the registry from compute nodes again, that needs a lock (`TODO/done/63_registry
   The resolvers' filesystem fallbacks honour the marker too: `find_latest_dir()`
   never returns a run dir whose latest record is `untracked` (for any caller), so
   an `--untracked` run cannot become canonical just by being the newest dir on disk.
+- **`--user/-U USERNAME`** — work on a colleague's ticket (`-u` is `--untracked`).
+  Injected by `GritCommand`, also on `status`/`untrack`/`retrack`.
+  `from_ticket(owner=...)` derives the workdir from their username and never
+  reads or writes any registry (`ctx.foreign`); `status -U` is read-only (no
+  bjobs sweep). A step under `-U` sets umask 002, which `_submit_bsub` carries
+  into the job as `umask 002 &&`. `_state-update` falls back to the run's start
+  record (which carries `tol_id` and `hap{1,2}_prefix`) for a workdir missing
+  from the registry, and `pending_jobs()` skips records whose `user` isn't the
+  caller — LSF's answer about someone else's job is not evidence. `setup` and
+  `--dry-run` refuse it. See `TODO/65_cross_user.md`.
 - **No global state** — everything flows through `ctx`
 - **`print_only` everywhere** — every step respects `ctx.print_only`; `_run()` enforces it
 - **`--dry-run`** — a separate mode from `print_only`, for exercising step-sequencing/
