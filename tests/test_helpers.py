@@ -308,3 +308,29 @@ def test_lsf_cluster_reads_the_cluster_name_from_the_environment(monkeypatch):
 def test_lsf_cluster_is_none_off_lsf(monkeypatch):
     monkeypatch.delenv("LSF_ENVDIR", raising=False)
     assert lsf_cluster() is None
+
+
+def test_collect_outputs_expands_hapN_specs_per_painted_haplotype(tmp_path):
+    from grit.steps.post_curation.pretext_to_asm import _OUTPUT_SPECS
+
+    for hap in ("hap1", "hap2", "hap3", "hap4"):
+        (tmp_path / f"daHomAlpi1.{hap}.1.primary.curated.fa").write_text(">s\n")
+        (tmp_path / f"daHomAlpi1.{hap}.1.primary.chromosome.list.csv").write_text("x\n")
+
+    found = collect_outputs(_OUTPUT_SPECS, tmp_path, "daHomAlpi1")
+
+    assert found["hap3_fa"] == str(tmp_path / "daHomAlpi1.hap3.1.primary.curated.fa")
+    assert found["hap4_chr_list"].endswith("daHomAlpi1.hap4.1.primary.chromosome.list.csv")
+    assert found["hap1_fa"].endswith("daHomAlpi1.hap1.1.primary.curated.fa")
+    assert "hapN_fa" not in found and "hap3_haplotigs" not in found
+
+
+def test_collect_outputs_primary_fallback_never_takes_a_hap3_file(tmp_path):
+    from grit.steps.post_curation.pretext_to_asm import _OUTPUT_SPECS
+
+    (tmp_path / "daHomAlpi1.hap3.1.primary.curated.fa").write_text(">s\n")
+
+    found = collect_outputs(_OUTPUT_SPECS, tmp_path, "daHomAlpi1")
+
+    assert "hap1_fa" not in found
+    assert "hap3_fa" in found

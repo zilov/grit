@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 from pathlib import Path
 
@@ -102,7 +103,12 @@ def plan_cleanup(workdir: Path, tol_id: str, tracker: RunTracker) -> list[Cleanu
 
     # 1. Older run dirs (keep only latest per step)
     kept_dirs: dict[str, Path] = {}
-    for step in _STEPS_KEEP_LATEST:
+    extra_hic = sorted(
+        d.name
+        for d in workdir.glob("hic_remapping_hap*")
+        if re.fullmatch(r"hic_remapping_hap\d+", d.name)
+    )
+    for step in _STEPS_KEEP_LATEST + [s for s in extra_hic if s not in _STEPS_KEEP_LATEST]:
         step_dir = workdir / step
         if not step_dir.is_dir():
             continue
@@ -355,7 +361,7 @@ def cleanup_cmd(ctx, yes, include_cleaned):
     For each workdir of tickets already marked as done:
 
     - Deletes older run dirs for every step in _STEPS_KEEP_LATEST (pretext_to_asm,
-      hic_remapping, hic_remapping_hap2, rename_and_orient, fastga, find_reference,
+      hic_remapping, hic_remapping_hap{N}, rename_and_orient, fastga, find_reference,
       qv, busco_curated, busco_synteny), keeping only the latest canonical run
       per step — this already covers removing non-canonical pretext_to_asm run
       dirs, no separate mechanism needed.

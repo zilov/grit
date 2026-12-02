@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from pathlib import Path
+from typing import Iterable
 
 import rich_click as click
 
@@ -16,6 +17,8 @@ from grit.utils.helpers import (
     build_bsub_opts,
     find_canonical_fa,
     find_canonical_map,
+    hap_prefix_for,
+    hic_step,
     refuse_hap2_on_single_hap,
 )
 from grit.utils.modules import module_cmd
@@ -31,14 +34,16 @@ _CLEAN_CONFIG = Path(__file__).parent.parent.parent / "config" / "steps" / "hic_
 # dp24's resources for very large genomes: more memory and a third retry.
 _HIGH_MEM_CONFIG = _CLEAN_CONFIG.with_name("hic_remapping_high_mem.config")
 
-_OUTPUT_SPECS: list[tuple[str, str, list[str]]] = [
-    ("hap1_pretext", "pretext_maps_processed/{tol_id}*hr.pretext", []),
-    ("hap1_normal_pretext", "pretext_maps_processed/{tol_id}*normal.pretext", []),
-]
-_OUTPUT_SPECS_HAP2: list[tuple[str, str, list[str]]] = [
-    ("hap2_pretext", "pretext_maps_processed/{tol_id}*hr.pretext", []),
-    ("hap2_normal_pretext", "pretext_maps_processed/{tol_id}*normal.pretext", []),
-]
+
+def _output_specs(n: int) -> list[tuple[str, str, list[str]]]:
+    """Output specs of haplotype *n*'s hic-remapping run (keys ``hap{n}_pretext``, …)."""
+    return [
+        (f"hap{n}_pretext", "pretext_maps_processed/{tol_id}*hr.pretext", []),
+        (f"hap{n}_normal_pretext", "pretext_maps_processed/{tol_id}*normal.pretext", []),
+    ]
+
+
+_OUTPUT_SPECS = _output_specs(1)
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -116,6 +121,8 @@ def _submit_hic_remapping(
     if _skip_hap(ctx, hap_prefix, step_name, check_up_to_date=check_up_to_date):
         return
 
+    # resolved before start(): a haplotype with no FASTA must not leave a started record
+    input_fa = assembly if assembly else find_canonical_fa(ctx, hap_prefix)
     run_dir = (
         ctx.tracker.start(
             step_name, ctx.ticket_id, ctx.tol_id, suffix=hap_prefix, untracked=ctx.untracked
@@ -124,7 +131,6 @@ def _submit_hic_remapping(
         else ctx.workdir / step_name / "untracked"
     )
 
-    input_fa = assembly if assembly else find_canonical_fa(ctx, hap_prefix)
     log.info("Input FASTA: %s", input_fa)
 
     sample = f"{ctx.tol_id}.{hap_prefix}"
@@ -179,15 +185,13 @@ def _submit_hic_remapping(
 
 
 def _dry_run_hic_remapping_for_hap(
-    ctx: CurationContext, hap_prefix: str, step_name: str, *, check_up_to_date: bool = True
+    ctx: CurationContext, n: int, *, check_up_to_date: bool = True
 ) -> dict[str, str]:
     """Write placeholder remapped pretext maps, named as curationpretext names them."""
-    if _skip_hap(ctx, hap_prefix, step_name, check_up_to_date=check_up_to_date):
+    key, hap, step_name = f"hap{n}", hap_prefix_for(ctx, n), hic_step(n)
+    if _skip_hap(ctx, hap, step_name, check_up_to_date=check_up_to_date):
         return {}
     run_dir = ctx.tracker.start(step_name, ctx.ticket_id, ctx.tol_id, untracked=ctx.untracked)
-    key, hap = (
-        ("hap2", ctx.hap2_prefix) if step_name.endswith("_hap2") else ("hap1", ctx.hap1_prefix)
-    )
     maps_dir = run_dir / "pretext_maps_processed"
     maps_dir.mkdir(parents=True, exist_ok=True)
     outputs: dict[str, str] = {}
@@ -207,8 +211,7 @@ def _dry_run_hic_remapping_for_hap(
 def run_hic_remapping(
     ctx: CurationContext,
     *,
-    run_hap1: bool = True,
-    run_hap2: bool = False,
+    haps: Iterable[int] = (1,),
     hic_dir: Path | None = None,
     hifi_dir: Path | None = None,
     ont_dir: Path | None = None,
@@ -220,8 +223,8 @@ def run_hic_remapping(
     """
     Runs the HiC remapping pipeline (sanger-tol/curationpretext).
 
-    Submits hap1 when ``run_hap1=True`` (default) and hap2 too when
-    ``run_hap2=True`` (tracked separately as ``hic_remapping_hap2``). A
+    Submits each haplotype number in ``haps`` (default hap1 only), each tracked
+    under its own step (``hic_remapping``, ``hic_remapping_hap{N}``). A
     haplotype is skipped while its run is in flight or when its canonical map
     is newer than its canonical FASTA.
 
@@ -232,7 +235,8 @@ def run_hic_remapping(
     ``high_mem=True`` adds the high-memory resources config.
     """
     check = not fresh_fasta
-    if run_hap2:
+    haps = sorted(set(haps))
+    if 2 in haps:
         refuse_hap2_on_single_hap(ctx)
 
     # Apply CLI overrides to a fresh context copy (frozen dataclass)
@@ -253,41 +257,22 @@ def run_hic_remapping(
         log.info("Path overrides: %s", {k: str(v) for k, v in overrides.items()})
     print_step_header(ctx.ticket_id, ctx.tol_id, "HiC remapping")
 
-    if ctx.dry_run:
-        if run_hap1:
-            outputs = _dry_run_hic_remapping_for_hap(
-                ctx, ctx.hap1_prefix, "hic_remapping", check_up_to_date=check
-            )
+    for n in haps:
+        hap_prefix = hap_prefix_for(ctx, n)
+        if n > 1:
+            print_step_header(ctx.ticket_id, ctx.tol_id, f"HiC remapping ({hap_prefix})")
+        if ctx.dry_run:
+            outputs = _dry_run_hic_remapping_for_hap(ctx, n, check_up_to_date=check)
             if outputs:
-                print_done(f"[dry-run] Remapped pretext map → {outputs['hap1_normal_pretext']}")
-        if run_hap2:
-            print_step_header(ctx.ticket_id, ctx.tol_id, f"HiC remapping ({ctx.hap2_prefix})")
-            outputs = _dry_run_hic_remapping_for_hap(
-                ctx, ctx.hap2_prefix, "hic_remapping_hap2", check_up_to_date=check
-            )
-            if outputs:
-                print_done(f"[dry-run] Remapped pretext map → {outputs['hap2_normal_pretext']}")
-        return
-
-    if run_hap1:
+                print_done(f"[dry-run] Remapped pretext map → {outputs[f'hap{n}_normal_pretext']}")
+            continue
         _submit_hic_remapping(
             ctx,
-            ctx.hap1_prefix,
-            "hic_remapping",
-            assembly=assembly,
+            hap_prefix,
+            hic_step(n),
+            assembly=assembly if n == 1 else None,
             # the check compares against the canonical FASTA, not a custom --assembly
-            check_up_to_date=check and assembly is None,
-            keep_work=keep_work,
-            high_mem=high_mem,
-        )
-
-    if run_hap2:
-        print_step_header(ctx.ticket_id, ctx.tol_id, f"HiC remapping ({ctx.hap2_prefix})")
-        _submit_hic_remapping(
-            ctx,
-            ctx.hap2_prefix,
-            "hic_remapping_hap2",
-            check_up_to_date=check,
+            check_up_to_date=check and (n != 1 or assembly is None),
             keep_work=keep_work,
             high_mem=high_mem,
         )
@@ -305,6 +290,13 @@ def run_hic_remapping(
     is_flag=True,
     default=False,
     help="Run hap2 as well as hap1 (hap1 is skipped if its map is newer than its canonical FASTA).",
+)
+@click.option(
+    "--hap",
+    "hap",
+    type=click.IntRange(min=1),
+    multiple=True,
+    help="Remap haplotype N (repeatable, e.g. --hap 3 --hap 4); hap1 only if not also given.",
 )
 @click.option(
     "--hic-dir",
@@ -359,7 +351,7 @@ def run_hic_remapping(
 )
 @click.pass_context
 def hic_remapping_cmd(
-    ctx, run_hap2, hic_dir, hifi_dir, ont_dir, assembly, keep_work, high_mem, force
+    ctx, run_hap2, hap, hic_dir, hifi_dir, ont_dir, assembly, keep_work, high_mem, force
 ):
     """Submit HiC remapping pipeline."""
     from grit.core.click_cli import build_context
@@ -369,7 +361,7 @@ def hic_remapping_cmd(
     try:
         run_hic_remapping(
             curation_ctx,
-            run_hap2=run_hap2,
+            haps=(set(hap) or {1}) | ({1, 2} if run_hap2 else set()),
             hic_dir=Path(hic_dir) if hic_dir else None,
             hifi_dir=Path(hifi_dir) if hifi_dir else None,
             ont_dir=Path(ont_dir) if ont_dir else None,

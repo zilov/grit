@@ -151,8 +151,9 @@ Six scenarios, in `SCENARIOS` (`grit/core/tutorial_lessons.py`), selected with
 
 Tutorial 0 has no ticket and nothing to type: five text screens (built with
 `_read()` in `tutorial_lessons.py`, each a `manual_action` that just waits for
-Enter) covering what happens to an assembly before curation, assembly types,
-what a curator does, what grit is, and how it works. It has no sandbox to
+Enter) covering what happens to an assembly before curation, assembly types
+(including that pretext-to-asm writes one haplotype per painted `HAPn` tag and
+finalize-qc copies them all), what a curator does, what grit is, and how it works. It has no sandbox to
 reset and no `--dry-run` in its base args, so `Scenario` carries one more field
 for it: `is_overview: bool = False`. `run_scenario()` checks it to skip the
 usual `_reset_sandbox()` + `--dry-run` base setup. The overview ends with a
@@ -375,19 +376,35 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   FASTA, not the file passed. `hic-remapping --force` drops it too (same
   `fresh_fasta` path) — the only way to remap when, e.g., `grit untrack` of the
   newest run leaves an older map that is still newer than the FASTA.
-- **hap2 assembly level is decided by `finalize-qc`**, not Jira: `post_process_rc`
+  `hic-remapping --hap N` (repeatable) remaps exactly haplotype N — `--hap 3 --hap 4`
+  does not imply hap1, and `--hap2` is unioned with it (`--hap2 --hap 3` = 1, 2, 3).
+  `run_hic_remapping(ctx, haps=[...])` takes haplotype numbers; each is tracked as
+  `hic_step(n)` = `hic_remapping` for 1, `hic_remapping_hap{N}` otherwise, with
+  output keys `hap{N}_pretext`/`hap{N}_normal_pretext` (`_output_specs(n)`). Every
+  lookup that names these steps matches `hic_remapping_hap\d+` (`_get_step_specs`,
+  `verify_outputs`' manifest lookup, cleanup), so the epilogue/bjobs paths work for
+  hap3+. `post-curation`/`post-curation-recurate` keep `--hap2` only.
+- **Haplotype levels are decided by `finalize-qc`**, not Jira: `post_process_rc`
   publishes a haplotype at chromosome level iff its curated `*.chromosome.list.csv`
-  is non-empty, and the Jira "Chromosome list files" field is filled by hand only
-  after finalize-qc. `_hap2_chromosome_level()` takes `--hap2-level`, else guesses
-  chromosome only if `hic_remapping_hap2` has output and makes the curator confirm
-  that guess with an explicit `y` (`[y/N]`; N stops with a `UsageError` pointing at
-  `--hap2-level`); non-tty, print-only and dry-run take the guess with a warning. A
-  scaffold-level hap2 gets an emptied (`truncate -s 0`) chr list — the file must
-  still exist for pp.
+  is non-empty, and the Jira "Chromosome list files" field (1 or 2) is filled by hand
+  only after finalize-qc. finalize-qc copies every `curated_haps(ctx)` haplotype;
+  `_chromosome_haps()` applies `--hap-level N=chromosome|scaffold` (repeatable,
+  `1=scaffold` allowed; `--hap2-level` is a hidden alias for `2=`) first, else takes
+  hap1 as chromosome and any other haplotype as chromosome iff `hic_remapping_hap{N}`
+  has output. hap2's guess, and a mapped hap3+'s, must be confirmed with an explicit
+  `y` (`[y/N]`; N stops with a `UsageError` pointing at `--hap-level`); non-tty,
+  print-only and dry-run take the guess with a warning. **At most two haplotypes go out
+  at chromosome level**: more than two candidates is a `UsageError` before anything is
+  copied, in every mode including print-only/dry-run — grit never picks. A
+  scaffold-level haplotype gets an emptied (`truncate -s 0`) chr list — the file must
+  still exist for pp — but its map is still copied to NFS when it has one.
   `grit pp` cross-checks: `ctx.chromosome_list_files` (Jira `customfield_13210`,
-  read in `from_ticket`; None under `--yaml`) must agree with the hap2 curated chr
-  list — 1 + non-empty or 2 + empty → `UsageError` printing the fix (`truncate -s 0`,
-  or `finalize-qc --hap2-level chromosome`).
+  read in `from_ticket`; None under `--yaml`) must equal the number of non-empty
+  curated chr lists over all `curated_haps(ctx)` → else `UsageError` printing the
+  fixes (`truncate -s 0`, `finalize-qc --hap-level N=chromosome`, or the Jira field).
+  For a polyploid, Jira `curated_haplotypes` must be filled by hand before `grit pp`
+  (the deployed GritJiraIssue's `get_haplotypes` exits while it is empty); grit
+  neither reads nor writes it, and finalize-qc's closing tip says so.
 - **`require_workdir(ctx)`** — guards steps that need an existing workdir; skipped in print_only mode
 - **`log.*` not `print()`** — use Python `logging`; `RichHandler` formats output
 - **Minimal docstrings** — one line stating what the function returns/does, only
@@ -396,12 +413,21 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   it (that belongs in the commit message, not the code)
 - **`console.print()`** for structured step output (headers, tips, done messages) via `grit/utils/output.py`
 - **Assembly type detection** — `_detect_assembly_type(yaml_data)` maps YAML keys to `(assembly_type, hap1_prefix, hap2_prefix)`: `hap1/hap2`, `primary/alternate`. A YAML with `paternal`/`maternal` keys is recognised but not supported: it raises `UnsupportedAssemblyTypeError` (`grit/core/context.py`, a `click.ClickException`) at context build with a clear message, rather than the generic "Cannot detect assembly type" `ValueError` an unrecognised key set gets, or silently mishandling a trio assembly. The `paternal`/`maternal` branches still present elsewhere (`helpers.py`'s `_PTA_ALIASES`, `is_single_hap`, a few step files) are dead code that can never be reached while detection rejects those keys — real trio support needs both sides done together.
+  Haplotypes beyond hap2 are never YAML keys (a `hap3:` key raises
+  `UnsupportedAssemblyTypeError`): they come from `HAPn` tags painted in PretextView,
+  which pretext-to-asm splits into `{tol_id}.hapN.*` files, and the tag number is the
+  published number. `curated_haps(ctx)` (`grit/utils/helpers.py`) lists hap1 (+hap2)
+  plus each `hapN_fa` that `collect_outputs()` finds in the latest settled
+  pretext_to_asm run dir — `{hapN}` specs expand to one key per painted haplotype —
+  and is used by finalize-qc, pp and `grit status`. Filters for "unprefixed" files use
+  the `_HAP_TOKEN` (`\.hap\d+\.`) regex, so a hap3 file never passes as hap1's.
 - **Canonical FASTA priority** — `find_canonical_fa`/`find_canonical_chr_list`/`find_canonical_haplotigs`/`find_canonical_map`
   (`grit/utils/helpers.py`) resolve "the current canonical assembly" per haplotype from a single flat,
   mtime-ordered pool of tracker steps (`pretext_to_asm`, `microchromosome_combine`,
   `blast_contaminants`, `rename_and_orient[_hap2]`, `pretext_to_asm_recurate[_hap2]` — each `_hap2`
   step only in hap2's pool and its unsuffixed twin only in hap1's, via `_rename_and_orient_step_name()`
-  / `_recurate_step_name()`, never by relying on output keys differing) — the freshest
+  / `_recurate_step_name()`, never by relying on output keys differing; both return None for hap3+,
+  whose canonical files come only from `pretext_to_asm`) — the freshest
   existing tracked output wins outright, with a filesystem fallback when nothing is tracked — that
   fallback skips run dirs the tracker marks `untracked` or still `started`
   (`find_latest_dir(..., settled_only=True)`, `_settled_matches()`), so it only ever sees dirs the
@@ -426,8 +452,9 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   column can't disagree with the canonical-files table above it (that re-glob matches a canonical file
   anywhere under the run dir, since `hic_remapping` writes its map into a `pretext_maps_processed/`
   subdir rather than the run dir itself). `find_canonical_map` is the odd one out in that pool: its
-  pool is a single step per haplotype (`hic_remapping` / `hic_remapping_hap2`) and it resolves each
-  haplotype only from that haplotype's own step and output key (`hap{1,2}_normal_pretext`) — no alias
+  pool is a single step per haplotype (`hic_remapping` / `hic_remapping_hap{N}`, via `hap_number()`)
+  and it resolves each haplotype only from that haplotype's own step and output key
+  (`hap{N}_normal_pretext`) — no alias
   or no-prefix fallback, because handing hap1's file back for hap2 here means publishing the wrong
   haplotype's Hi-C map to NFS. Only `*normal.pretext` is canonical; the `hr.pretext` beside it is the
   curation input and stays on the farm, and `setup`'s staged draft map never counts. Its consumers are

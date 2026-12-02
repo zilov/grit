@@ -52,6 +52,12 @@ def test_detect_assembly_type_maternal_only_raises_not_supported():
         _detect_assembly_type({"maternal": "..."})
 
 
+def test_detect_assembly_type_hap3_key_raises_not_supported():
+    """Extra haplotypes come from painted HAPn AGP tags, never from YAML keys."""
+    with pytest.raises(UnsupportedAssemblyTypeError, match="hap3"):
+        _detect_assembly_type({"hap1": "...", "hap2": "...", "hap3": "..."})
+
+
 def test_unsupported_assembly_type_error_is_a_click_exception():
     """Must surface to the curator as a clean message + exit 1, not a traceback."""
     assert issubclass(UnsupportedAssemblyTypeError, click.ClickException)

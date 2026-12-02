@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -342,6 +343,14 @@ def _detect_assembly_type(
     Returns:
         (assembly_type, hap1_prefix, hap2_prefix)
     """
+    extra = sorted(
+        k for k in yaml_data if re.fullmatch(r"hap\d+", str(k)) and k not in ("hap1", "hap2")
+    )
+    if extra:
+        raise UnsupportedAssemblyTypeError(
+            f"YAML haplotype keys beyond hap2 ({', '.join(extra)}) are not supported yet — "
+            "extra haplotypes come from the HAPn tags painted in PretextView, not the YAML."
+        )
     if "hap1" in yaml_data:
         return "hap1", "hap1", "hap2"
     elif "primary" in yaml_data:

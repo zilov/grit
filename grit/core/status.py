@@ -158,15 +158,6 @@ def show_global_status(registry) -> None:
     )
 
 
-def _canonical_haps(ctx) -> list[str]:
-    """Haplotype prefixes to resolve canonical files for, given this ticket's assembly type."""
-    return (
-        [ctx.hap1_prefix]
-        if ctx.hap1_prefix in ("primary", "paternal")
-        else [ctx.hap1_prefix, ctx.hap2_prefix]
-    )
-
-
 def _resolve_canonical_files(ctx, haps: list[str]) -> dict[str, dict[str, Path | None]]:
     """
     Resolve the canonical fa/haplotigs/chr_list/map path per haplotype, keyed by
@@ -512,10 +503,11 @@ def show_ticket_history(
     canonical_maps: dict[str, Path] = {}
     if ctx:
         from grit.steps.pre_curation.setup import print_curation_summary
+        from grit.utils.helpers import curated_haps
 
         print_curation_summary(ctx)
         console.print()
-        canonical_haps = _canonical_haps(ctx)
+        canonical_haps = curated_haps(ctx)
         resolved_canonical = _resolve_canonical_files(ctx, canonical_haps)
         _print_canonical_files(ctx, resolved_canonical)
         canonical_index = _canonical_type_index(resolved_canonical)

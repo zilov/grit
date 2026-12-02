@@ -177,10 +177,11 @@ def curated_haps(ctx) -> list[str]:
 ```
 
 - Single-hap returns `[hap1_prefix]`.
-- Otherwise it returns `["hap1", "hap2"]` plus every `hapN` (N ≥ 3) with a
-  `hapN_fa` output in `pretext_to_asm`'s latest successful run. If no outputs
-  were recorded, it falls back to globbing that settled run dir for
-  `{tol_id}.hap<N>.*.primary.curated.fa`. Results are sorted numerically.
+- Otherwise it returns `["hap1", "hap2"]` plus every `hapN` (N ≥ 3) whose
+  `hapN_fa` key `collect_outputs()` finds in the latest settled `pretext_to_asm`
+  run dir, using the `{hapN}` specs of §2 (the existing re-glob path, so it also
+  covers old runs like RC-4924's whose records lack hap3). No separate glob
+  fallback. Results are sorted numerically.
 - Under `--print-only` with no pretext-to-asm run it returns hap1/hap2, as today.
 
 A shared token regex `_HAP_TOKEN = re.compile(r"\.hap\d+\.")` replaces every
@@ -215,11 +216,12 @@ hap_prefix, step_name)`), so this is mostly plumbing.
 
 - `--hap N` (`multiple=True`, `IntRange(min=1)`) remaps exactly those haplotypes.
   Example: `--hap 3 --hap 4` does not imply hap1.
-- `--hap2` stays as shorthand for `--hap 1 --hap 2`. Combining the two flags is
-  a `UsageError`.
+- `--hap2` is unioned with `--hap`: `set(hap) | ({1, 2} if hap2 else set())`,
+  so `--hap2 --hap 3` remaps 1, 2 and 3. No `UsageError` for combining them.
 - No flag means hap1 only, as today.
-- `--hap N` for a haplotype not in `curated_haps(ctx)` is a `UsageError`
-  listing the known ones. This generalises `refuse_hap2_on_single_hap`.
+- No separate check that N is in `curated_haps(ctx)`: `find_canonical_fa`
+  raises `FileNotFoundError` for an unknown haplotype before anything is
+  recorded or submitted (the FASTA is resolved before `tracker.start()`).
 - Step name `hic_step(n)` = `hic_remapping` for 1, `hic_remapping_hap{n}`
   otherwise, so `hic_remapping_hap2` keeps its name and existing records stay
   valid. Output keys are `hap{n}_pretext` / `hap{n}_normal_pretext`, from
@@ -259,23 +261,20 @@ hap_prefix, step_name)`), so this is mostly plumbing.
     lists the candidates and an example (`--hap-level 3=scaffold --hap-level
     4=scaffold`). The curator chooses. Picking "lowest-numbered" would silently
     demote a haplotype the curator remapped on purpose, and a wrong
-    chromosome-level release can't be undone after pp. Under print-only and
-    dry-run, where nothing is published, grit takes hap1 plus the
-    lowest-numbered mapped haplotype and logs a warning, so the printed commands
-    stay complete.
+    chromosome-level release can't be undone after pp. This applies in every
+    mode, print-only and dry-run included.
   - Explicit `--hap-level` values are applied first and always win. If they
     leave more than two chromosome-level haplotypes, that is also a
     `UsageError`.
 - `--hap2-level` becomes **`--hap-level N=chromosome|scaffold`**. It is
   repeatable and accepts any N, including 1. `--hap2-level X` stays as a hidden
-  alias for `--hap-level 2=X`, so docs and muscle memory keep working.
-- Confirmation: **one** prompt covers every haplotype whose level is guessed,
-  rather than one prompt each. It shows a small table (`hap2  no map  →
-  scaffold`, `hap3  map found → chromosome` …) followed by "publish like this?
-  [y/N]". N raises a `UsageError` pointing at `--hap-level`. Haplotypes set with
-  `--hap-level` are left out of the table, and there is no prompt when nothing is
-  left to guess. Non-tty, print-only and dry-run take the guess with a warning,
-  as now. The more-than-two case above is the exception.
+  alias for `--hap-level 2=X` (it costs three lines).
+- Confirmation: no table. The existing single `[y/N]` from
+  `_hap2_chromosome_level` is generalised to "hapN has a map → confirm
+  chromosome" (hap2 keeps today's prompt either way). N raises a `UsageError`
+  pointing at `--hap-level`. Haplotypes set with `--hap-level` are not asked.
+  With the two-chromosome cap there is at most one non-hap1 candidate to
+  confirm. Non-tty, print-only and dry-run take the guess with a warning, as now.
 - On a ticket with hap3+, finalize-qc ends with a tip: "QV and BUSCO cover
   hap1/hap2 only. Before `grit pp`, set Jira *Curated haplotypes* = N by hand:
   post_process_rc fails while it is empty."
@@ -289,11 +288,10 @@ The accepted values stay as today: Jira "Chromosome list files" is 1 or 2
 missed. `_refuse_hap2_chr_list_against_jira` → `_refuse_chr_lists_against_jira`.
 Let `n_chr` = the number of non-empty
 `{tol_id}.{hap}.{v}.primary.chromosome.list.csv` over `curated_haps(ctx)`.
-- `n_chr > 2` (a hand edit after finalize-qc): `UsageError`, because Jira can't
-  express it. The error names the haplotypes and gives the `truncate -s 0` fix.
-- Jira set to 1 or 2 but different from `n_chr`: `UsageError` listing each
-  haplotype's state and the fixes. The fixes are `truncate -s 0 …`, or
-  `finalize-qc --hap-level N=chromosome`, or correcting the Jira field.
+- One check: Jira set to 1 or 2 but different from `n_chr` (which also covers
+  `n_chr > 2`): `UsageError` listing each haplotype's state and the fixes. The
+  fixes are `truncate -s 0 …`, or `finalize-qc --hap-level N=chromosome`, or
+  correcting the Jira field.
 
 For a 2-haplotype ticket this is exactly today's check.
 
@@ -313,9 +311,8 @@ unchanged.
 
 ### 7. Dry-run
 
-- `pretext_to_asm` dry-run: when the sandbox AGP carries `HAPn` tags (N ≥ 3),
-  also fake `hapN` files and record them. The placeholder AGP gets no new tags,
-  so tutorials are unaffected.
+- `pretext_to_asm` dry-run: unchanged; no hapN faking from `HAPn` AGP tags
+  (`write_fake_outputs` skips `{hapN}` specs). hapN paths are covered by unit tests.
 - `hic-remapping --hap N` dry-run: the existing `_dry_run_hic_remapping_for_hap`
   with key/step from N.
 - `finalize-qc` dry-run loops `curated_haps`.
@@ -333,39 +330,39 @@ grit copies them all into the curated dir at the end, in finalize-qc. No
 
 ### 9. Tests
 
-- `test_helpers_canonical.py`: `curated_haps` (tracked keys, glob fallback,
-  single-hap). `find_canonical_{fa,chr_list,haplotigs}(ctx, "hap3")` resolve
+- `test_helpers_canonical.py`: `curated_haps` (tracked keys, re-globbed keys of
+  an old run, single-hap). `find_canonical_{fa,chr_list,haplotigs}(ctx, "hap3")` resolve
   hap3's pretext-to-asm files. A hap3 file never resolves for hap1 when hap1's
   own file is missing (regression for the token filter).
   `find_canonical_map(ctx, "hap3")` reads only `hic_remapping_hap3`.
 - `test_helpers.py`: `collect_outputs` `{hapN}` expansion.
 - `test_post_curation.py`: hic-remapping `--hap 3 --hap 4` submits only those,
-  with step names `hic_remapping_hap{3,4}`. `--hap2` + `--hap` is a `UsageError`.
-  `--hap 5` on a 4-haplotype ticket is a `UsageError`.
+  with step names `hic_remapping_hap{3,4}`. `--hap2` + `--hap` is unioned.
+  `--hap 5` on a 4-haplotype ticket raises `FileNotFoundError` without a
+  stranded `started` record.
 - `test_post_curation.py`: finalize-qc on a 4-haplotype layout (RC-4924's shape:
   hap1 map only) copies 4 FASTAs, gives hap1 a non-empty chr list and hap2–4
   empty ones, and publishes the hap1 map only. `--hap-level 3=chromosome` copies
   hap3's list. `--hap2-level` alias still works. `--hap-level 1=scaffold`
   empties hap1's list.
 - finalize-qc two-chromosome cap: maps for hap2 and hap3 (three candidates)
-  raise a `UsageError` before any copy. `--hap-level 3=scaffold` resolves it.
-  Under print-only/dry-run, hap1 + hap2 are taken with a warning. `--hap-level`
-  values that leave three chromosome-level haplotypes raise.
+  raise a `UsageError` before any copy, in every mode. `--hap-level 3=scaffold`
+  resolves it. `--hap-level` values that leave three chromosome-level haplotypes
+  raise.
 - pp: 4 haplotypes with one non-empty list and Jira 1 pass. Jira 2 raises. Hap3
   non-empty with hap2 empty and Jira 2 passes (counted over all haplotypes).
-  Three non-empty lists raise.
+  Three non-empty lists raise (same `n_chr != jira` check).
 - `test_context.py`: a YAML with a `hap3:` key raises `UnsupportedAssemblyTypeError`.
 - `test_bsub_submission.py` already enforces epilogue and failure handling for
   every `_submit_bsub` call site. No change needed.
-- `tests/local_smoke_test.sh`: one dry-run block with a 4-tag AGP. Optional;
-  include it only if cheap.
+- No `tests/local_smoke_test.sh` block.
 
 ### 10. CLAUDE.md sections to update
 
 - "`--hap2` means hap1 *and* hap2": add `hic-remapping --hap N` and the
   `hic_remapping_hap{N}` step names.
 - "hap2 assembly level is decided by finalize-qc": generalise it to every
-  haplotype. Cover `--hap-level` (including `1=scaffold`), the single prompt,
+  haplotype. Cover `--hap-level` (including `1=scaffold`), the `[y/N]` prompt,
   the at-most-two chromosome-level cap and its `UsageError`, and pp counting
   non-empty lists over all haplotypes against the 1/2 Jira field. Add the note
   that a polyploid's Jira `curated_haplotypes` must be filled by hand or
@@ -412,3 +409,15 @@ Related work tracked elsewhere: finalize-qc publishing a map older than its
 haplotype's canonical FASTA (seen on RC-4924) is in `TODO/tiny.md`. The
 `gritjiraissue_path` copies that differ in polyploid support are covered by
 `TODO/64_tolaprod_jira.md`.
+
+## Implementation notes
+
+Implemented on `feat/multi-haplotype` with the simplifications above. Small
+behaviour changes beyond the design:
+
+- `hic-remapping` resolves the input FASTA before `tracker.start()`, so a failed
+  lookup (any haplotype) no longer strands a `started` record.
+- finalize-qc copies non-hap1 maps only for `curated_haps(ctx)[1:]`, so a
+  single-hap ticket no longer tries to copy a hap2 map.
+- pp's check is skipped while any curated haplotype's chr list is missing
+  (as it was for a missing hap2 list), and now also counts hap1's list.

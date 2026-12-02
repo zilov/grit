@@ -176,7 +176,11 @@ _TUTORIAL_0 = Scenario(
                 "couldn't. Most of the tickets we get carry both haplotypes in one map "
                 "(combine_for_curation in Jira). A YAML file in the species directory "
                 "records where the reads, the assembly files and the other metadata "
-                "are, and the Jira ticket carries a copy of it."
+                "are, and the Jira ticket carries a copy of it.\n\n"
+                "A polyploid can come out of curation with more haplotypes than the "
+                "YAML names: pretext-to-asm writes one per HAPn tag you paint in "
+                "PretextView (hap3, hap4, …), and finalize-qc copies them all into the "
+                "curated directory at the end."
             ),
         ),
         _read(
