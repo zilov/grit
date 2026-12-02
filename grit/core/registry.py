@@ -385,11 +385,13 @@ class RegistryManager:
     def _stamp_done(self, ticket: dict) -> None:
         """Set done_at and archive the workdir history (the workdir may be purged later)."""
         ticket["done_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        runs = Path(ticket["workdir"]) / ".grit" / "runs.jsonl"
-        if not runs.exists():
-            return
-        self.archive_path(ticket["ticket_id"]).parent.mkdir(parents=True, exist_ok=True)
-        self._atomic_write(self.archive_path(ticket["ticket_id"]), runs.read_text())
+        from grit.core.run_tracker import RUNS_FILE
+
+        runs = Path(ticket["workdir"]) / ".grit" / RUNS_FILE
+        if runs.exists():
+            archive = self.archive_path(ticket["ticket_id"])
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            self._atomic_write(archive, runs.read_text())
 
     def _load(self) -> list[dict]:
         """Return the registry document; raise RegistryError if it exists but is unreadable."""

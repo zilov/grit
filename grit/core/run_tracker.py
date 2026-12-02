@@ -236,9 +236,6 @@ class RunTracker:
         if self.print_only:
             return
         if _latest_statuses(self.history(step)).get(str(run_dir)) != "started":
-            log.debug(
-                "record_job: %s/%s is not started; job_id %s not recorded", step, run_dir, job_id
-            )
             return
         from grit.utils.helpers import lsf_cluster
 
