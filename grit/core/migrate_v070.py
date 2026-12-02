@@ -7,28 +7,19 @@ from __future__ import annotations
 
 import getpass
 import json
-from datetime import datetime
 from pathlib import Path
 
 import click
 
 from grit.core.registry import RegistryManager
 from grit.core.run_tracker import RUNS_FILE, append_record, read_records
+from grit.core.status import _parse_ts
 
 _KEY = ("step", "run_dir", "status", "timestamp", "job_id")
 
 
 def _key(record: dict) -> tuple:
     return tuple(record.get(k) for k in _KEY)
-
-
-def _done_at(steps: list[dict]) -> str | None:
-    """The last step's timestamp in done_at's format, or None if unparseable."""
-    try:
-        ts = datetime.strptime(steps[-1].get("timestamp", ""), "%Y-%m-%dT%H_%M_%S")
-    except ValueError:
-        return None
-    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def migrate(reg: RegistryManager) -> None:
@@ -45,7 +36,6 @@ def migrate(reg: RegistryManager) -> None:
         if not steps:
             continue
         done = t.get("status") == "done"
-        archive = reg.archive_path(t["ticket_id"])
         runs = Path(t["workdir"]) / ".grit" / RUNS_FILE
         try:
             if runs.parent.parent.is_dir():
@@ -60,14 +50,15 @@ def migrate(reg: RegistryManager) -> None:
                 text = "".join(json.dumps({**r, "user": user}) + "\n" for r in steps)
                 archive_only += 1
             if text is not None:
+                archive = reg.archive_path(t["ticket_id"])
                 archive.parent.mkdir(parents=True, exist_ok=True)
                 reg._atomic_write(archive, text)
         except OSError as exc:
             click.echo(f"  {t['ticket_id']}: cannot write {runs.parent} ({exc}); left in registry")
             left.append(t["ticket_id"])
             continue
-        if done and not t.get("done_at") and (done_at := _done_at(steps)):
-            t["done_at"] = done_at
+        if done and not t.get("done_at") and (last := _parse_ts(steps[-1].get("timestamp", ""))):
+            t["done_at"] = last.strftime("%Y-%m-%dT%H:%M:%SZ")
         del t["steps"]
     if to_workdir + archive_only == 0 and not left:
         return
