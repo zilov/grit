@@ -18,6 +18,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Step history moved out of `~/.grit/grit_registry.json` into each workdir's `.grit/runs.jsonl` (append-only, one line per record, group-writable), so job epilogues on compute nodes no longer race the curator's commands and lose records. Every record now carries `user` and `grit_version`. `grit done` archives the history to `~/.grit/history/<ticket>.jsonl`, read when the workdir is gone, and records `done_at`. See `TODO/68_run_history_in_workdir.md`.
+- `grit setup --workdir` refuses a path that is not on lustre.
 - Requires `rename-and-orient[plots]>=1.4.0` (for `--plot-only`).
 - `grit pp` compares Jira "Chromosome list files" with the number of non-empty curated chromosome lists over every haplotype, not just hap2's.
 - A YAML with haplotype keys beyond `hap2` (`hap3:` …) is refused at context build (`UnsupportedAssemblyTypeError`).

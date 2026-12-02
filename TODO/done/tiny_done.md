@@ -277,3 +277,8 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   (e.g. 0.1) so weakly matched chromosomes still show, and bumps the
   `rename-and-orient[plots]` pin. A plot failure must not fail the job. Track
   the PDF in `_OUTPUT_SPECS` (scp tip) and add a dry-run placeholder.
+- [x] **`setup --workdir` must be on lustre** — run history is moving to an
+  append-only `<workdir>/.grit/runs.jsonl` appended by bsub epilogues from
+  several hosts; O_APPEND is atomic across lustre clients but loses records on
+  NFS. `_check_workdir_override` refuses a path whose longest `/proc/mounts`
+  prefix is not lustre (skipped under `--dry-run`).

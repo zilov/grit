@@ -26,6 +26,12 @@ def reg(tmp_path, monkeypatch):
     return RegistryManager()
 
 
+@pytest.fixture(autouse=True)
+def lustre(monkeypatch):
+    """Every path is on lustre unless a test sets its own mounts."""
+    monkeypatch.setattr(setup_mod, "_mounts", lambda: [("/", "lustre")])
+
+
 @pytest.fixture
 def cli_files(tmp_path):
     config = tmp_path / "config.yaml"
@@ -112,6 +118,27 @@ def test_check_existing_path_refused(tmp_path, reg, non_empty):
 def test_check_node_local_refused(reg):
     with pytest.raises(click.UsageError, match="node-local"):
         _check_workdir_override(reg, "RC-1", Path("/node-local/me/wd"))
+
+
+@pytest.mark.parametrize(
+    "wd, ok",
+    [("/lustre/x/wd", True), ("/lustre2/wd", False), ("/nfs/a b/wd", True), ("/nfs/wd", False)],
+)
+def test_check_refuses_non_lustre_longest_mount_wins(reg, monkeypatch, wd, ok):
+    mounts = [("/", "ext4"), ("/lustre", "lustre"), ("/nfs", "nfs"), ("/nfs/a b", "lustre")]
+    monkeypatch.setattr(setup_mod, "_mounts", lambda: mounts)
+    if ok:
+        assert _check_workdir_override(reg, "RC-1", Path(wd)) == Path(wd)
+    else:
+        with pytest.raises(click.UsageError, match="must be on lustre"):
+            _check_workdir_override(reg, "RC-1", Path(wd))
+    assert _check_workdir_override(reg, "RC-1", Path(wd), dry_run=True) == Path(wd)
+
+
+def test_mounts_decodes_octal_escapes(monkeypatch):
+    monkeypatch.undo()
+    with patch.object(Path, "read_text", return_value="srv:/x /a\\040b nfs rw 0 0\n"):
+        assert setup_mod._mounts() == [("/a b", "nfs")]
 
 
 def test_check_inside_another_tickets_workdir_refused(tmp_path, reg):
