@@ -189,6 +189,11 @@ def init_cmd():
     else:
         click.echo(f"Config already exists at {init.DEFAULT_CONFIG_PATH} — leaving it untouched.")
 
+    from grit.core import migrate_v070
+    from grit.core.registry import RegistryManager
+
+    migrate_v070.migrate(RegistryManager())
+
     if click.confirm("Enable Tab completion for grit in ~/.bashrc?", default=True):
         added = init.enable_completion()
         click.echo("Added to ~/.bashrc; open a new shell." if added else "Already in ~/.bashrc.")
