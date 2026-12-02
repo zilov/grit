@@ -4,7 +4,7 @@ Genome curation pipeline CLI for the Sanger Tree of Life curation team. Wraps HP
 
 ## What it does
 
-Automates pre- and post-curation steps around manual genome assembly curation in PretextView. A curator runs `grit setup -t RC-1234`, curates manually, then runs a chain of post-curation steps (`pretext-to-asm`, `hic-remapping`, `qv`, `finalize-qc`).
+Automates pre- and post-curation steps around manual genome assembly curation in PretextView. A curator runs `grit setup -t RC-2345`, curates manually, then runs a chain of post-curation steps (`pretext-to-asm`, `hic-remapping`, `qv`, `finalize-qc`).
 
 ## Architecture
 
@@ -13,9 +13,9 @@ Automates pre- and post-curation steps around manual genome assembly curation in
 `CurationContext` is a frozen dataclass created once from a Jira ticket ID + user config. It holds all parsed YAML fields, computed file paths, and flags (`print_only`). All step functions accept `ctx: CurationContext` and have no global state.
 
 ```python
-ctx = CurationContext.from_ticket("RC-1234", user_config)
+ctx = CurationContext.from_ticket("RC-2345", user_config)
 # or for tests / local YAML:
-ctx = CurationContext.from_yaml("RC-1234", yaml_data, user_config)
+ctx = CurationContext.from_yaml("RC-2345", yaml_data, user_config)
 ```
 
 **Workdir derivation:** computed from the draft assembly path by replacing `assembly/draft` → `working`, appending `/<username>_curation/<tol_id>/` — or `<tol_id>.<v>` for release version v ≥ 2, so a re-release gets its own workdir and registry entry. `from_ticket` takes the version from the Jira `release_version` custom field (`get_release_version()`), falling back to the YAML value / 1 with a warning when it is empty. No separate `curations_dir` setting.
@@ -107,7 +107,7 @@ lines are included; nested blocks are fine (see `finalize_qc.py`).
 Built with `rich-click`. Entry point: `grit/core/click_cli.py`.
 
 ```
-grit [--yaml FILE] [--print-only] [--logging-level LEVEL] <COMMAND> -t RC-1234
+grit [--yaml FILE] [--print-only] [--logging-level LEVEL] <COMMAND> -t RC-2345
 ```
 
 `GlobalState` carries shared flags; `build_context()` constructs `CurationContext` from it. `GritCommand` (in `base_command.py`) is a shared Click base class that auto-injects `--ticket / -t`.

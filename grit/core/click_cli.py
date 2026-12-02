@@ -182,7 +182,7 @@ def init_cmd():
     username = getpass.getuser()
     if init.write_default_config(username, init.DEFAULT_CONFIG_PATH):
         click.echo(f"Wrote {init.DEFAULT_CONFIG_PATH} (username={username}).")
-        click.echo("Review it, then you're ready to run: grit setup -t RC-1234")
+        click.echo("Review it, then you're ready to run: grit setup -t RC-2345")
     else:
         click.echo(f"Config already exists at {init.DEFAULT_CONFIG_PATH} — leaving it untouched.")
 

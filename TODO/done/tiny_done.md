@@ -261,3 +261,9 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   ships `grit/scripts/kmer_completeness.sh`, run in `workdir/qv/<ts>/` with its output in
   `kmer_completeness.log`; results are copied to `curated/merquryk/` on success. `finalize-qc`
   tees the console (logs included, via `tee_console()`) into `finalize_qc.log` in its run dir.
+
+- [x] **Usage examples use a broken ticket** — README/CLAUDE.md show
+  `grit setup -t RC-1234`; a postdoc ran it literally and setup fails
+  (`ihPseVibu3...haplotigs.decontaminated.fa.gz has unexpected header
+  '>hap_tig00000005_1_1'` — upstream decontamination never renamed contigs).
+  Replace the example ticket with RC-2345, which sets up cleanly.

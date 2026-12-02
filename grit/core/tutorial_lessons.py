@@ -215,13 +215,13 @@ _TUTORIAL_0 = Scenario(
                 "grit takes everything it needs from the ticket's YAML: assembly files, "
                 "reads, assembly type. So the ticket ID is all you ever pass it. A "
                 "curation starts like this:\n\n"
-                "  grit setup -t RC-1234           creates the ticket's workdir on the farm\n"
-                "  grit pretext-to-asm -t RC-1234  builds the curated FASTA from your AGP\n"
-                "  grit hic-remapping -t RC-1234   submits the Hi-C remapping job\n\n"
+                "  grit setup -t RC-2345           creates the ticket's workdir on the farm\n"
+                "  grit pretext-to-asm -t RC-2345  builds the curated FASTA from your AGP\n"
+                "  grit hic-remapping -t RC-2345   submits the Hi-C remapping job\n\n"
                 "Most steps submit an LSF job and return straight away. grit records "
                 "every run of every step (started, success or failed), and you can "
                 "check where a ticket stands at any time with:\n\n"
-                "  grit status -t RC-1234\n\n"
+                "  grit status -t RC-2345\n\n"
                 "Every command also takes --help to list its options."
             ),
         ),

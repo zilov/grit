@@ -6,6 +6,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Usage examples (README, `docs/examples.md`, `grit init`'s closing hint, tutorial 0) use ticket `RC-2345` instead of `RC-1234`, which fails `grit setup` on its draft haplotigs header.
+
 ## [0.6.4] - 2026-11-17
 
 ### Added
