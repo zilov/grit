@@ -12,16 +12,20 @@ import rich_click as click
 from grit.core.base_command import GritCommand
 from grit.core.context import CurationContext
 from grit.utils.helpers import (
+    _HAP_TOKEN,
     _run,
+    curated_haps,
     find_canonical_chr_list,
     find_canonical_fa,
     find_canonical_haplotigs,
     find_canonical_map,
     find_latest_dir,
+    hap_number,
+    hic_step,
     is_single_hap,
     pta_curated_fa_exists,
 )
-from grit.utils.output import console, print_done, print_step_header, tee_console
+from grit.utils.output import console, print_done, print_step_header, print_tip, tee_console
 
 log = logging.getLogger(__name__)
 
@@ -71,9 +75,7 @@ def _raise_if_yaml_pta_mismatch(ctx: CurationContext) -> None:
         unprefixed = [
             f
             for f in glob.glob(str(pta_dir / f"{ctx.tol_id}.*.primary.curated.fa"))
-            if not any(kw in f for kw in haplotig_keywords)
-            and "hap1" not in Path(f).name
-            and "hap2" not in Path(f).name
+            if not any(kw in f for kw in haplotig_keywords) and not _HAP_TOKEN.search(Path(f).name)
         ]
         if unprefixed:
             raise ValueError(
@@ -123,29 +125,58 @@ def _copy_map(
     _run(f"cp {src} {nfs_dest / dest_name}", ctx.print_only)
 
 
-def _hap2_has_map(ctx: CurationContext) -> bool:
-    """True when a hap2 Hi-C remapping run dir with output exists."""
-    hap2_hic_dir = find_latest_dir(ctx, "hic_remapping_hap2")
-    return hap2_hic_dir != ctx.workdir and hap2_hic_dir.exists() and any(hap2_hic_dir.iterdir())
+def _hap_has_map(ctx: CurationContext, n: int) -> bool:
+    """True when a Hi-C remapping run dir with output exists for haplotype *n*."""
+    hic_dir = find_latest_dir(ctx, hic_step(n))
+    return hic_dir != ctx.workdir and hic_dir.exists() and any(hic_dir.iterdir())
 
 
-def _hap2_chromosome_level(
-    ctx: CurationContext, hap2_level: str | None, hap2_map: Path | None
-) -> bool:
-    """Whether hap2 goes out at chromosome level: --hap2-level, else the map guess confirmed (y)."""
-    if hap2_level:
-        return hap2_level == "chromosome"
-    mapped = hap2_map is not None or _hap2_has_map(ctx)
+def _confirm_level(ctx: CurationContext, hap: str, mapped: bool) -> None:
+    """Make the curator confirm *hap*'s guessed level with an explicit y (warn when no tty)."""
     found = "found" if mapped else "not found"
     level = "chromosome" if mapped else "scaffold"
     if sys.stdin.isatty() and not ctx.print_only and not ctx.dry_run:
-        if not click.confirm(f"hap2 Hi-C map {found} — publish hap2 as {level} assembly?"):
-            raise click.UsageError("hap2 level not confirmed; rerun with --hap2-level")
-        return mapped
+        if not click.confirm(f"{hap} Hi-C map {found} — publish {hap} as {level} assembly?"):
+            raise click.UsageError(f"{hap} level not confirmed; rerun with --hap-level")
+        return
     log.warning(
-        "hap2 published at %s level (hap2 Hi-C map %s); override with --hap2-level", level, found
+        "%s published at %s level (%s Hi-C map %s); override with --hap-level",
+        hap,
+        level,
+        hap,
+        found,
     )
-    return mapped
+
+
+def _chromosome_haps(
+    ctx: CurationContext, haps: list[str], hap_level: dict[int, str], hap2_map: Path | None
+) -> set[str]:
+    """Haplotypes published at chromosome level: --hap-level, else hap1 plus each one with a map."""
+    chrom: set[str] = set()
+    guessed: dict[str, bool] = {}
+    for hap in haps:
+        n = hap_number(ctx, hap)
+        if n in hap_level:
+            is_chrom = hap_level[n] == "chromosome"
+        elif n == 1:
+            is_chrom = True
+        else:
+            is_chrom = (n == 2 and hap2_map is not None) or _hap_has_map(ctx, n)
+            if n == 2 or is_chrom:
+                guessed[hap] = is_chrom
+        if is_chrom:
+            chrom.add(hap)
+    if len(chrom) > 2:
+        ordered = [h for h in haps if h in chrom]
+        fix = " ".join(f"--hap-level {hap_number(ctx, h)}=scaffold" for h in ordered[2:])
+        raise click.UsageError(
+            f"{', '.join(ordered)} would all be published at chromosome level, but Jira "
+            "'Chromosome list files' allows at most 2. Choose which with --hap-level, e.g.:\n"
+            f"  grit finalize-qc -t {ctx.ticket_id} {fix}"
+        )
+    for hap, is_chrom in guessed.items():
+        _confirm_level(ctx, hap, is_chrom)
+    return chrom
 
 
 def _run_busco_if_missing(ctx: CurationContext, lineage: str | None = None) -> None:
@@ -180,7 +211,7 @@ def finalize_for_qc(
     hap2_map: Path | None = None,
     curated_dir: Path | None = None,
     lineage: str | None = None,
-    hap2_level: str | None = None,
+    hap_level: dict[int, str] | None = None,
 ) -> None:
     """
     Copies all curated outputs to their final destinations and prompts
@@ -193,8 +224,8 @@ def finalize_for_qc(
         2. Copy canonical assembly FAs and chromosome lists per haplotype
            (rename_and_orient output if available, otherwise pretext_to_asm),
            plus haplotig FAs from pretext_to_asm, to ``{ctx.assembly_curated_dir}/``.
-        3. Copy remapped pretext maps (hap1 from hic_remapping, hap2 from
-           hic_remapping_hap2 if present) to NFS.
+        3. Copy remapped pretext maps (hap1 from hic_remapping, hapN from
+           hic_remapping_hap{N} if present) to NFS.
            Destination path uses a two-level prefix structure:
            ``{curated_pretext_maps_nfs}/{tol_id[0]}_*/{tol_id[1]}_*/``
         4. Run qv (kmer_completeness.sh) if no merquryk folder exists in
@@ -203,6 +234,7 @@ def finalize_for_qc(
     All file arguments (``hap1_assembly``, ``hap2_assembly``, etc.) override
     the automatically resolved paths. ``curated_dir`` overrides
     ``ctx.assembly_curated_dir``. ``lineage`` overrides the YAML's ``busco_lineage``.
+    ``hap_level`` ({N: "chromosome"|"scaffold"}) overrides the guessed haplotype levels.
     """
     log.info("finalize-qc | ticket=%s tol_id=%s", ctx.ticket_id, ctx.tol_id)
     print_step_header(ctx.ticket_id, ctx.tol_id, "Finalize for QC")
@@ -215,7 +247,8 @@ def finalize_for_qc(
             return f"{ctx.tol_id}.{ctx.release_version}.{suffix}"
         return f"{ctx.tol_id}.{hap_prefix}.{ctx.release_version}.{suffix}"
 
-    hap2_chr = not is_single_hap(ctx) and _hap2_chromosome_level(ctx, hap2_level, hap2_map)
+    haps_to_process = curated_haps(ctx)
+    chrom = _chromosome_haps(ctx, haps_to_process, hap_level or {}, hap2_map)
 
     if not ctx.dry_run and not ctx.print_only:
         _raise_if_yaml_pta_mismatch(ctx)
@@ -230,9 +263,6 @@ def finalize_for_qc(
             dest_dir = curated_dir or ctx.assembly_curated_dir
             dest_dir.mkdir(parents=True, exist_ok=True)
 
-            haps_to_process = (
-                [ctx.hap1_prefix] if is_single_hap(ctx) else [ctx.hap1_prefix, ctx.hap2_prefix]
-            )
             for hap_prefix in haps_to_process:
                 (dest_dir / _dest_name(hap_prefix, "primary.curated.fa")).write_text("fake\n")
                 haplotig_suffix = (
@@ -241,7 +271,7 @@ def finalize_for_qc(
                     else "additional_haplotigs.curated.fa"
                 )
                 (dest_dir / _dest_name(hap_prefix, haplotig_suffix)).write_text("fake\n")
-                chr_list = "fake\n" if hap_prefix == ctx.hap1_prefix or hap2_chr else ""
+                chr_list = "fake\n" if hap_prefix in chrom else ""
                 (dest_dir / _dest_name(hap_prefix, "primary.chromosome.list.csv")).write_text(
                     chr_list
                 )
@@ -262,7 +292,7 @@ def finalize_for_qc(
                     untracked=ctx.untracked,
                 )
             print_done(f"[dry-run] Curated dir → {dest_dir}")
-            _print_submission_reminder(ctx, dest_dir)
+            _print_submission_reminder(ctx, dest_dir, haps_to_process)
             return
 
         dest_dir = curated_dir or ctx.assembly_curated_dir
@@ -271,15 +301,10 @@ def finalize_for_qc(
         _run(f"mkdir -p {dest_dir}", ctx.print_only)
         log.info("Curated dir: %s", dest_dir)
 
-        # Which haplotypes to process: primary/alternate → hap1 only; hap1/hap2 → both
-        haps_to_process = (
-            [ctx.hap1_prefix] if is_single_hap(ctx) else [ctx.hap1_prefix, ctx.hap2_prefix]
-        )
-
         # 2a. primary assembly FAs
         assembly_overrides = {ctx.hap1_prefix: hap1_assembly, ctx.hap2_prefix: hap2_assembly}
         for hap_prefix in haps_to_process:
-            src = assembly_overrides[hap_prefix]
+            src = assembly_overrides.get(hap_prefix)
             if src is None:
                 try:
                     src = find_canonical_fa(ctx, hap_prefix)
@@ -294,7 +319,7 @@ def finalize_for_qc(
         # 2b. haplotig FAs — override, find, or touch empty placeholder
         haplotig_overrides = {ctx.hap1_prefix: hap1_haplotigs, ctx.hap2_prefix: hap2_haplotigs}
         for hap_prefix in haps_to_process:
-            src = haplotig_overrides[hap_prefix]
+            src = haplotig_overrides.get(hap_prefix)
             if src is None:
                 try:
                     src = find_canonical_haplotigs(ctx, hap_prefix)
@@ -327,10 +352,10 @@ def finalize_for_qc(
         chr_list_overrides = {ctx.hap1_prefix: hap1_chr_list, ctx.hap2_prefix: hap2_chr_list}
         for hap_prefix in haps_to_process:
             dest = dest_dir / _dest_name(hap_prefix, "primary.chromosome.list.csv")
-            if hap_prefix == ctx.hap2_prefix and not hap2_chr:
+            if hap_prefix not in chrom:
                 _run(f"truncate -s 0 {dest}", ctx.print_only)
                 continue
-            src = chr_list_overrides[hap_prefix]
+            src = chr_list_overrides.get(hap_prefix)
             if src is None:
                 try:
                     src = find_canonical_chr_list(ctx, hap_prefix)
@@ -345,9 +370,12 @@ def finalize_for_qc(
 
         _copy_map(ctx, "hic_remapping", ctx.hap1_prefix, nfs_dest, hap1_map)
 
-        # hap2 map: only for dual-hap assemblies
-        if hap2_map or (not ctx.print_only and _hap2_has_map(ctx)):
-            _copy_map(ctx, "hic_remapping_hap2", ctx.hap2_prefix, nfs_dest, hap2_map)
+        # other haplotypes' maps, when they have one (also at scaffold level)
+        for hap_prefix in haps_to_process[1:]:
+            n = hap_number(ctx, hap_prefix)
+            override = hap2_map if n == 2 else None
+            if override or (not ctx.print_only and _hap_has_map(ctx, n)):
+                _copy_map(ctx, hic_step(n), hap_prefix, nfs_dest, override)
 
         # 4. BUSCO if never run (async bsub, so first), then QV if merquryk not yet present (blocks)
         from grit.steps.post_curation.qv import run_qv
@@ -379,12 +407,12 @@ def finalize_for_qc(
             )
 
         if not ctx.print_only:
-            _print_submission_reminder(ctx, dest_dir)
+            _print_submission_reminder(ctx, dest_dir, haps_to_process)
 
 
-def _print_submission_reminder(ctx: CurationContext, dest_dir: Path) -> None:
+def _print_submission_reminder(ctx: CurationContext, dest_dir: Path, haps: list[str]) -> None:
     """Print the submission reminder with the ticket's curation results, QV included."""
-    from grit.utils.output import print_curation_results, print_tip
+    from grit.utils.output import print_curation_results
 
     console.print(
         "\n[bold yellow]⚠  Please don't forget about Submission Text and attaching "
@@ -392,11 +420,27 @@ def _print_submission_reminder(ctx: CurationContext, dest_dir: Path) -> None:
     )
     print_curation_results(ctx.tracker, ctx.workdir, ctx.tol_id, curated_dir=dest_dir)
     print_tip("Submission notes: https://gist.github.com/zilov/93b1e6c68a6e2553b7c12770d6a0a3ef")
+    if len(haps) > 2:
+        print_tip(
+            f"QV and BUSCO cover hap1/hap2 only. Before [bold]grit pp[/bold], set Jira "
+            f"'Curated haplotypes' = {len(haps)} by hand: post_process_rc fails while it is empty."
+        )
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+
+def _parse_hap_levels(_ctx, _param, values: tuple[str, ...]) -> dict[int, str]:
+    """Parse repeated ``N=chromosome|scaffold`` values into {N: level}."""
+    levels: dict[int, str] = {}
+    for value in values:
+        n, _, level = value.partition("=")
+        if not n.isdigit() or int(n) < 1 or level not in ("chromosome", "scaffold"):
+            raise click.BadParameter(f"{value!r} is not N=chromosome or N=scaffold")
+        levels[int(n)] = level
+    return levels
 
 
 @click.command("finalize-qc", cls=GritCommand)
@@ -446,12 +490,15 @@ def _print_submission_reminder(ctx: CurationContext, dest_dir: Path) -> None:
     "Default: busco_lineage from the ticket YAML.",
 )
 @click.option(
-    "--hap2-level",
-    type=click.Choice(["chromosome", "scaffold"]),
-    default=None,
-    help="Publish hap2 at this level; scaffold writes an empty hap2 chromosome list. "
-    "Default: asked to confirm chromosome if hap2 has a Hi-C map, else scaffold.",
+    "--hap-level",
+    multiple=True,
+    callback=_parse_hap_levels,
+    metavar="N=LEVEL",
+    help="Publish haplotype N at chromosome or scaffold level (repeatable, e.g. 3=scaffold); "
+    "scaffold writes an empty chromosome list. Default: hap1 chromosome, any other "
+    "haplotype chromosome if it has a Hi-C map (asked to confirm), at most two in all.",
 )
+@click.option("--hap2-level", type=click.Choice(["chromosome", "scaffold"]), hidden=True)
 @click.pass_context
 def finalize_qc_cmd(
     ctx,
@@ -465,6 +512,7 @@ def finalize_qc_cmd(
     hap2_map,
     curated_dir,
     lineage,
+    hap_level,
     hap2_level,
 ):
     """Finalize curation and prepare for QC."""
@@ -485,7 +533,7 @@ def finalize_qc_cmd(
             hap2_map=Path(hap2_map) if hap2_map else None,
             curated_dir=Path(curated_dir) if curated_dir else None,
             lineage=lineage,
-            hap2_level=hap2_level,
+            hap_level={**({2: hap2_level} if hap2_level else {}), **hap_level},
         )
     except click.UsageError:
         raise

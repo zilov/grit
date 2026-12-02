@@ -11,7 +11,6 @@ from grit.core.context import CurationContext
 from grit.core.registry import RegistryManager
 from grit.core.run_tracker import RunTracker
 from grit.core.status import (
-    _canonical_haps,
     _canonical_mark,
     _print_reference,
     _print_scp_tips,
@@ -21,6 +20,7 @@ from grit.core.status import (
     show_global_status,
     show_ticket_history,
 )
+from grit.utils.helpers import curated_haps
 from grit.utils.output import console
 from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, TEST_YAML_PRIMARY, plain
 
@@ -316,13 +316,13 @@ def test_show_ticket_history_resolves_done_job_without_waiting_for_gone(
 
 def test_canonical_haps_dual_hap():
     ctx = CurationContext.from_yaml("RC-1234", TEST_YAML_HAP1, TEST_USER_CONFIG)
-    assert _canonical_haps(ctx) == ["hap1", "hap2"]
+    assert curated_haps(ctx) == ["hap1", "hap2"]
 
 
 def test_resolve_canonical_files_missing_returns_none_per_type(mock_ctx):
     mock_ctx.tracker = None  # no tracker, no filesystem outputs anywhere
 
-    resolved = _resolve_canonical_files(mock_ctx, _canonical_haps(mock_ctx))
+    resolved = _resolve_canonical_files(mock_ctx, curated_haps(mock_ctx))
 
     assert set(resolved.keys()) == {"hap1", "hap2"}
     for by_type in resolved.values():

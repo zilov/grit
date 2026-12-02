@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -278,7 +279,8 @@ class RunTracker:
         """
         from grit.core.manifests import STEP_MANIFESTS
 
-        manifest = STEP_MANIFESTS.get(step)
+        # every hic_remapping_hap{N} shares hic_remapping_hap2's manifest
+        manifest = STEP_MANIFESTS.get(re.sub(r"^hic_remapping_hap\d+$", "hic_remapping_hap2", step))
         if manifest is None:
             return "not_tracked"
 

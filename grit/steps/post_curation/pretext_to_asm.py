@@ -12,6 +12,7 @@ import rich_click as click
 from grit.core.base_command import GritCommand
 from grit.core.context import CurationContext
 from grit.utils.helpers import (
+    _HAP_TOKEN,
     _run,
     collect_outputs,
     inputs_newer_than_curated_fa,
@@ -24,22 +25,26 @@ from grit.utils.output import print_done, print_step_header
 
 log = logging.getLogger(__name__)
 
-_OUTPUT_SPECS: list[tuple[str, str, list[str]]] = [
+_OUTPUT_SPECS: list[tuple[str, str, list]] = [
     ("hap1_fa", "{tol_id}.{hap1}.*.curated.fa", ["all_haplotigs", "additional_haplotigs"]),
     ("hap2_fa", "{tol_id}.{hap2}.*.curated.fa", ["all_haplotigs", "additional_haplotigs"]),
     ("hap1_haplotigs", "{tol_id}.{hap1}.*.all_haplotigs.curated.fa", []),
     ("hap2_haplotigs", "{tol_id}.{hap2}.*.all_haplotigs.curated.fa", []),
     ("hap1_chr_list", "{tol_id}.{hap1}.*.chromosome.list.csv", []),
     ("hap2_chr_list", "{tol_id}.{hap2}.*.chromosome.list.csv", []),
+    # one key per HAPn tag (N >= 3) painted in PretextView: hap3_fa, hap3_haplotigs, …
+    ("hapN_fa", "{tol_id}.{hapN}.*.curated.fa", ["all_haplotigs", "additional_haplotigs"]),
+    ("hapN_haplotigs", "{tol_id}.{hapN}.*.all_haplotigs.curated.fa", []),
+    ("hapN_chr_list", "{tol_id}.{hapN}.*.chromosome.list.csv", []),
     # fallback: primary assembly naming (tried only if the hap1_* spec above didn't match —
     # a primary assembly has no {hap1}/"primary" token before these suffixes)
     (
         "hap1_fa",
         "{tol_id}.*.primary.curated.fa",
-        ["hap1", "hap2", "all_haplotigs", "additional_haplotigs"],
+        [_HAP_TOKEN, "all_haplotigs", "additional_haplotigs"],
     ),
-    ("hap1_haplotigs", "{tol_id}.*.all_haplotigs.curated.fa", ["hap1", "hap2"]),
-    ("hap1_chr_list", "{tol_id}.*.primary.chromosome.list.csv", ["hap1", "hap2"]),
+    ("hap1_haplotigs", "{tol_id}.*.all_haplotigs.curated.fa", [_HAP_TOKEN]),
+    ("hap1_chr_list", "{tol_id}.*.primary.chromosome.list.csv", [_HAP_TOKEN]),
 ]
 
 

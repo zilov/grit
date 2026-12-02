@@ -331,3 +331,15 @@ def test_busco_kept_dir_drops_scratch_keeps_summaries(tmp_path):
     assert summary not in deleted
     assert lineage not in deleted
     assert lineage / "full_table.tsv" not in deleted
+
+
+def test_hic_remapping_hapN_keeps_only_its_latest_run(tmp_path):
+    workdir = tmp_path / "workdir"
+    old, new = workdir / "hic_remapping_hap3" / "run1", workdir / "hic_remapping_hap3" / "run2"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+
+    deleted = _actions_for("delete", plan_cleanup(workdir, "tolId1", _FakeTracker()))
+
+    assert old in deleted
+    assert new not in deleted

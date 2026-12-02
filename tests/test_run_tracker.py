@@ -262,3 +262,11 @@ def test_history_reads_from_registry(tmp_path, reg):
 
     all_steps = tracker.history()
     assert len(all_steps) == 1
+
+
+def test_verify_outputs_hic_remapping_hap3_uses_the_hap2_manifest(tracker):
+    run_dir = tracker.start("hic_remapping_hap3", "RC-1234", "sDipInt39")
+    assert tracker.verify_outputs("hic_remapping_hap3", "sDipInt39", run_dir) == "missing"
+    (run_dir / "pretext_maps_processed").mkdir()
+    (run_dir / "pretext_maps_processed" / "sDipInt39.hap3_normal.pretext").write_text("x")
+    assert tracker.verify_outputs("hic_remapping_hap3", "sDipInt39", run_dir) == "ok"

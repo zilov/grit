@@ -8,6 +8,7 @@ import pytest
 from grit.core.registry import RegistryManager
 from grit.core.run_tracker import RunTracker
 from grit.utils.helpers import (
+    curated_haps,
     find_canonical_chr_list,
     find_canonical_fa,
     find_canonical_haplotigs,
@@ -1237,3 +1238,85 @@ def test_trace_t1_documented_chain(mock_ctx, tmp_path):
     assert find_canonical_fa(mock_ctx, "hap1") == rao_fa
     assert find_canonical_chr_list(mock_ctx, "hap1") == rao_chr
     assert find_canonical_haplotigs(mock_ctx, "hap1") == rec["hap1_haplotigs"]
+
+
+# ---------------------------------------------------------------------------
+# hap3+ (polyploid): haplotypes painted as HAPn tags, written by pretext-to-asm
+# ---------------------------------------------------------------------------
+
+
+def _four_hap_pta_run(tracker, ctx, tmp_path, *, record_hap3=True):
+    """A finished pretext_to_asm run with hap1..hap4 files (RC-4924's layout)."""
+    pta_dir = tmp_path / "pretext_to_asm" / "2026-01-01T00_00_00"
+    files = {}
+    for hap in ("hap1", "hap2", "hap3", "hap4"):
+        files[f"{hap}_fa"] = _write(pta_dir / f"{ctx.tol_id}.{hap}.1.primary.curated.fa")
+        files[f"{hap}_chr_list"] = _write(
+            pta_dir / f"{ctx.tol_id}.{hap}.1.primary.chromosome.list.csv"
+        )
+    recorded = {k: str(v) for k, v in files.items() if record_hap3 or k[:4] in ("hap1", "hap2")}
+    tracker.finish("pretext_to_asm", pta_dir, "success", outputs=recorded)
+    return files
+
+
+@pytest.mark.parametrize("record_hap3", [True, False], ids=["recorded", "re-globbed"])
+def test_curated_haps_lists_every_painted_haplotype(mock_ctx, tmp_path, record_hap3):
+    tracker = _make_tracker(tmp_path, mock_ctx)
+    _four_hap_pta_run(tracker, mock_ctx, tmp_path, record_hap3=record_hap3)
+
+    assert curated_haps(mock_ctx) == ["hap1", "hap2", "hap3", "hap4"]
+
+
+def test_curated_haps_without_a_pretext_to_asm_run_is_hap1_hap2(mock_ctx, tmp_path):
+    _make_tracker(tmp_path, mock_ctx)
+    assert curated_haps(mock_ctx) == ["hap1", "hap2"]
+
+
+def test_curated_haps_single_hap(mock_ctx_primary, tmp_path):
+    _make_tracker(tmp_path, mock_ctx_primary)
+    assert curated_haps(mock_ctx_primary) == ["primary"]
+
+
+def test_hap3_canonical_files_come_from_pretext_to_asm(mock_ctx, tmp_path):
+    tracker = _make_tracker(tmp_path, mock_ctx)
+    files = _four_hap_pta_run(tracker, mock_ctx, tmp_path, record_hap3=False)
+    haplotigs = _write(
+        files["hap3_fa"].parent / f"{mock_ctx.tol_id}.hap3.1.all_haplotigs.curated.fa"
+    )
+
+    assert find_canonical_fa(mock_ctx, "hap3") == files["hap3_fa"]
+    assert find_canonical_chr_list(mock_ctx, "hap3") == files["hap3_chr_list"]
+    assert find_canonical_haplotigs(mock_ctx, "hap3") == haplotigs
+    assert find_canonical_fa(mock_ctx, "hap1") == files["hap1_fa"]
+
+
+def test_a_hap3_file_never_resolves_for_hap1(mock_ctx_primary, tmp_path):
+    mock_ctx_primary.workdir = tmp_path
+    pta_dir = tmp_path / "pretext_to_asm" / "2026-01-01T00_00_00"
+    _write(pta_dir / f"{mock_ctx_primary.tol_id}.hap3.1.primary.curated.fa")
+    _write(pta_dir / f"{mock_ctx_primary.tol_id}.hap3.1.primary.chromosome.list.csv")
+
+    with pytest.raises(FileNotFoundError):
+        find_curated_fa(mock_ctx_primary, "primary")
+    with pytest.raises(FileNotFoundError):
+        find_canonical_chr_list(mock_ctx_primary, "primary")
+
+
+def test_canonical_map_hap3_comes_from_hic_remapping_hap3_only(mock_ctx, tmp_path):
+    tracker = _make_tracker(tmp_path, mock_ctx)
+    hap1_dir = tmp_path / "hic_remapping" / "2026-01-01T00_00_00"
+    hap1_map = _write_map(hap1_dir, mock_ctx.tol_id, "hap1")
+    tracker.finish(
+        "hic_remapping", hap1_dir, "success", outputs={"hap1_normal_pretext": str(hap1_map)}
+    )
+    with pytest.raises(FileNotFoundError):
+        find_canonical_map(mock_ctx, "hap3")
+
+    hap3_dir = tmp_path / "hic_remapping_hap3" / "2026-01-02T00_00_00"
+    hap3_map = _write_map(hap3_dir, mock_ctx.tol_id, "hap3")
+    tracker.finish(
+        "hic_remapping_hap3", hap3_dir, "success", outputs={"hap3_normal_pretext": str(hap3_map)}
+    )
+
+    assert find_canonical_map(mock_ctx, "hap3") == hap3_map
+    assert find_canonical_map(mock_ctx, "hap1") == hap1_map
