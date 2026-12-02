@@ -10,11 +10,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `grit setup --workdir PATH` sets up a ticket in a new directory of your choice (e.g. for training) instead of `working/<user>_curation/<tol_id>`; every later command uses it.
 - More than two curated haplotypes (polyploids, e.g. RC-4924): pretext-to-asm's `hap3`, `hap4`, … files (one per `HAPn` tag painted in PretextView) are now tracked, resolved as canonical, shown by `grit status` and copied by `finalize-qc` (FASTA, haplotigs, chromosome list, and the Hi-C map when there is one). finalize-qc ends with a reminder that QV/BUSCO cover hap1/hap2 only and that Jira *Curated haplotypes* must be set by hand before `grit pp`.
+- `grit fastga` also writes `<prefix>_FastGA.alignments_overview.pdf` next to the PAF (rename-and-orient `--plot-only`, `--min-coverage 0.1`), shown in the `grit status` scp tip. A failed plot only prints a warning; the job still succeeds or fails on FastGA alone.
 - `hic-remapping --hap N` (repeatable) remaps haplotype N, tracked as `hic_remapping_hap{N}`; `--hap 3 --hap 4` does not imply hap1, and `--hap2` adds hap1 and hap2 to any `--hap`.
 - `finalize-qc --hap-level N=chromosome|scaffold` (repeatable, `1=scaffold` allowed) replaces `--hap2-level`, which still works as a hidden alias. At most two haplotypes go out at chromosome level: hap1, plus any other with a Hi-C map (confirmed with `y`); with more candidates finalize-qc stops and asks for `--hap-level`.
 
 ### Changed
 
+- Requires `rename-and-orient[plots]>=1.4.0` (for `--plot-only`).
 - `grit pp` compares Jira "Chromosome list files" with the number of non-empty curated chromosome lists over every haplotype, not just hap2's.
 - A YAML with haplotype keys beyond `hap2` (`hap3:` …) is refused at context build (`UnsupportedAssemblyTypeError`).
 - `hic-remapping` resolves the input FASTA before recording the run, so a haplotype with no FASTA no longer leaves a `started` record behind.

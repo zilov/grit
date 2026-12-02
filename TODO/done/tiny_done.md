@@ -267,3 +267,13 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   (`ihPseVibu3...haplotigs.decontaminated.fa.gz has unexpected header
   '>hap_tig00000005_1_1'` — upstream decontamination never renamed contigs).
   Replace the example ticket with RC-2345, which sets up cleanly.
+
+- [x] **fastga draws an alignment overview PDF** — like `rename-and-orient
+  --plot-alignments`, write `<prefix>_FastGA.alignments_overview.pdf` next to
+  `*_FastGA.paf`. Blocked on a `--plot-only` mode in rename-and-orient (no
+  `--fasta`, no renamed FASTA written); then the fastga bsub job calls
+  `rename-and-orient --plot-only --paf ...` (via `shutil.which`, like
+  `rename_and_orient.py`) after the FastGA script, with a lower `--min-coverage`
+  (e.g. 0.1) so weakly matched chromosomes still show, and bumps the
+  `rename-and-orient[plots]` pin. A plot failure must not fail the job. Track
+  the PDF in `_OUTPUT_SPECS` (scp tip) and add a dry-run placeholder.

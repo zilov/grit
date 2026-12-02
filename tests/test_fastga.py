@@ -1,8 +1,10 @@
 """Tests for run_fastga / run_fastga_stats steps."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from grit.core.registry import RegistryManager
@@ -53,12 +55,75 @@ def test_run_fastga_inner_cmd_no_longer_runs_top_targets_script(
     assert "paf_top_targets_by_coverage.py" not in inner_cmd
 
 
+@patch("grit.steps.optional.fastga._submit_bsub")
+@patch("grit.steps.optional.fastga.find_reheadered_reference")
+@patch("grit.steps.optional.fastga.find_canonical_fa")
+def test_run_fastga_inner_cmd_plots_overview_without_masking_fastga_exit(
+    mock_find_fa, mock_find_ref, mock_bsub, mock_ctx, tmp_path
+):
+    mock_ctx.workdir = tmp_path / "workdir"
+    mock_ctx.print_only = False
+    mock_find_fa.return_value = tmp_path / "sDipInt39.1.hap1.curated.fa"
+    mock_find_ref.return_value = tmp_path / "reference" / "GCA_000001_reheader.fna"
+    mock_bsub.return_value = "12345"
+
+    run_fastga(mock_ctx)
+
+    inner_cmd = mock_bsub.call_args[0][0]
+    fastga_part, plot_part = inner_cmd.split(" && { ")
+    assert "FastGA_dot_dgenies_stats.sh" in fastga_part
+    assert "rename-and-orient" not in fastga_part
+    assert "rename-and-orient --plot-only --paf " in plot_part
+    assert "GCA_000001_vs_sDipInt39_FastGA.paf " in plot_part
+    assert "--output-prefix GCA_000001_vs_sDipInt39_FastGA " in plot_part
+    assert "--min-coverage 0.1" in plot_part
+    assert "|| echo 'WARNING: alignment overview plot failed' >&2; }" in plot_part
+    assert inner_cmd.endswith("; }")
+    assert '"' not in inner_cmd
+
+
+@pytest.mark.parametrize(
+    ("fastga_exit", "plot_exit", "job_exit"), [(0, 0, 0), (0, 1, 0), (3, 0, 3), (3, 1, 3)]
+)
+def test_run_fastga_job_exit_status_is_fastgas_not_the_plots(
+    fastga_exit, plot_exit, job_exit, mock_ctx, tmp_path
+):
+    """Run the real inner_cmd with stub tools: a failed plot never fails the job."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "FastGA_dot_dgenies_stats.sh").write_text(f"exit {fastga_exit}\n")
+    plotter = tmp_path / "rename-and-orient"
+    plotter.write_text(f"#!/bin/sh\nexit {plot_exit}\n")
+    plotter.chmod(0o755)
+    _attach_tracker(mock_ctx, tmp_path)
+    mock_ctx.print_only = False
+
+    with (
+        patch("grit.steps.optional.fastga._SCRIPTS_DIR", scripts),
+        patch("grit.steps.optional.fastga.module_cmd", return_value="true"),
+        patch("grit.steps.optional.fastga.shutil.which", return_value=str(plotter)),
+        patch("grit.steps.optional.fastga.find_canonical_fa", return_value=tmp_path / "a.fa"),
+        patch(
+            "grit.steps.optional.fastga.find_reheadered_reference",
+            return_value=tmp_path / "ref_reheader.fna",
+        ),
+        patch("grit.steps.optional.fastga._submit_bsub", return_value="1") as mock_bsub,
+    ):
+        run_fastga(mock_ctx)
+
+    inner_cmd = mock_bsub.call_args[0][0]
+    result = subprocess.run(["sh", "-c", inner_cmd], capture_output=True, text=True)
+    assert result.returncode == job_exit
+    assert ("plot failed" in result.stderr) == (fastga_exit == 0 and plot_exit != 0)
+
+
 def test_fastga_output_specs_no_longer_include_top_targets():
     from grit.steps.optional.fastga import _OUTPUT_SPECS
 
     keys = [spec[0] for spec in _OUTPUT_SPECS]
     assert "idx" in keys
     assert "paf" in keys
+    assert "plot" in keys
     assert "top_targets_summary" not in keys
     assert "top1_targets" not in keys
 
@@ -112,6 +177,9 @@ def test_run_fastga_dry_run_short_circuits(
     paf_path = mock_ctx.tracker.get_output("fastga", "paf")
     assert paf_path is not None
     assert Path(paf_path).exists()
+    plot_path = mock_ctx.tracker.get_output("fastga", "plot")
+    assert plot_path == paf_path.removesuffix(".paf") + ".alignments_overview.pdf"
+    assert Path(plot_path).exists()
 
 
 # ---------------------------------------------------------------------------
