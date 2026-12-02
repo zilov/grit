@@ -84,7 +84,7 @@ class CurationContext:
     assembly_curated_dir: Path  # .../assembly/curated/<tol_id.release>/
 
     # --- working directory ---
-    workdir: Path  # .../working/<username>_curation/<tol_id>/
+    workdir: Path  # .../working/<username>_curation/<tol_id>/, or setup --workdir's path
 
     # --- NFS paths (from user config) ---
     pretext_maps_nfs: Path
@@ -138,6 +138,7 @@ class CurationContext:
         untracked: bool = False,
         bsub_ram: int | None = None,
         yaml_path: Path | None = None,
+        workdir: Path | None = None,
     ) -> "CurationContext":
         """
         Build a CurationContext directly from a parsed YAML dict and user config.
@@ -199,7 +200,7 @@ class CurationContext:
                 registry=RegistryManager(registry_dir=dry_run_root()),
             )
         else:
-            workdir = _derive_workdir(
+            workdir = workdir or _derive_workdir(
                 assembly_draft_dir.parent, cfg.username, tol_id, release_version
             )
             tracker = RunTracker(workdir, print_only=print_only)
@@ -247,6 +248,7 @@ class CurationContext:
         untracked: bool = False,
         bsub_ram: int | None = None,
         refresh_jira: bool = False,
+        workdir_override: Path | None = None,
     ) -> "CurationContext":
         """
         Build context from the registry's cached Jira fields, else Jira (or yaml_override).
@@ -256,10 +258,11 @@ class CurationContext:
         from grit.core.registry import RegistryManager
 
         yaml_path: Path | None = None
-        registry = RegistryManager.for_run(dry_run) if yaml_override is None else None
-        cached = None
-        if registry and not refresh_jira:
-            cached = (registry.find_ticket(ticket_id) or {}).get("jira")
+        registry = RegistryManager.for_run(dry_run)
+        entry = registry.find_ticket(ticket_id) or {}
+        cached = None if (refresh_jira or yaml_override is not None) else entry.get("jira")
+        if workdir_override is None and entry.get("workdir_override"):
+            workdir_override = Path(entry["workdir"])
 
         if yaml_override is not None:
             yaml_data = yaml_override
@@ -315,6 +318,7 @@ class CurationContext:
             untracked=untracked,
             bsub_ram=bsub_ram,
             yaml_path=yaml_path,
+            workdir=workdir_override,
         )
         return replace(ctx, chromosome_list_files=chr_lists)
 

@@ -3,6 +3,7 @@
 import glob
 import gzip
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -334,7 +335,34 @@ def print_curation_summary(ctx: CurationContext) -> None:
 _INSECT_PREFIXES = ("ic", "il", "id")
 
 
-def run_setup(ctx: CurationContext) -> None:
+_NODE_LOCAL = Path("/tmp")
+
+
+def _check_workdir_override(registry, ticket_id: str, path: Path, *, dry_run=False) -> Path:
+    """Return *path* made absolute, or raise UsageError if it can't be the ticket's new workdir."""
+    path = Path(os.path.abspath(path))
+    tickets = registry._load()
+    entry = next((t for t in tickets if t["ticket_id"] == ticket_id), None)
+    if entry and not dry_run:  # a sandbox entry's workdir is always the sandbox's
+        if Path(entry["workdir"]) == path:
+            return path
+        raise click.UsageError(
+            f"{ticket_id} is already set up in {entry['workdir']}; to change its workdir, "
+            f"run `grit remove -t {ticket_id}` and set it up again."
+        )
+    if path.exists():
+        raise click.UsageError(f"--workdir must be a new folder: {path} already exists.")
+    if path.is_relative_to(_NODE_LOCAL):
+        raise click.UsageError(f"--workdir must not be under {_NODE_LOCAL} (node-local): {path}")
+    for t in tickets:
+        if path.is_relative_to(t["workdir"]):
+            raise click.UsageError(
+                f"--workdir {path} is inside {t['ticket_id']}'s workdir {t['workdir']}."
+            )
+    return path
+
+
+def run_setup(ctx: CurationContext, workdir_override: Path | None = None) -> None:
     """
     Sets up the curation workspace: creates workdir, copies original.fa,
     and prints scp commands for pretext maps.
@@ -358,6 +386,8 @@ def run_setup(ctx: CurationContext) -> None:
         )
         (ctx.workdir / "original.fa").write_bytes(b">fake\nACGT\n")
         ctx.tracker.finish("setup_curation", run_dir, "success", untracked=ctx.untracked)
+        if workdir_override:
+            print_done(f"[dry-run] would create workdir → {workdir_override}")
         print_done(f"[dry-run] ticket registered, workdir → {ctx.workdir}")
         return
 
@@ -372,6 +402,7 @@ def run_setup(ctx: CurationContext) -> None:
             ctx.workdir,
             hap1_prefix=ctx.hap1_prefix,
             hap2_prefix=ctx.hap2_prefix,
+            workdir_override=workdir_override is not None,
         )
 
     # Track execution
@@ -404,15 +435,27 @@ def run_setup(ctx: CurationContext) -> None:
 
 
 @click.command("setup", cls=GritCommand)
+@click.option(
+    "--workdir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Set the ticket up in this new folder (e.g. for training) instead of "
+    "working/<user>_curation/<tol_id>; every later command uses it.",
+)
 @click.pass_context
-def setup_cmd(ctx):
+def setup_cmd(ctx, workdir):
     """Setup curation workspace."""
     from grit.core.click_cli import build_context
+    from grit.core.registry import RegistryManager
 
     state = ctx.obj
-    curation_ctx = build_context(state, refresh_jira=True)
+    if workdir is not None:
+        workdir = _check_workdir_override(
+            RegistryManager.for_run(state.dry_run), state.ticket, workdir, dry_run=state.dry_run
+        )
+    curation_ctx = build_context(state, refresh_jira=True, workdir=workdir)
     try:
-        run_setup(curation_ctx)
+        run_setup(curation_ctx, workdir_override=workdir)
     except Exception:
         log.exception("setup failed")
         raise SystemExit(1)
