@@ -18,7 +18,7 @@ ctx = CurationContext.from_ticket("RC-2345", user_config)
 ctx = CurationContext.from_yaml("RC-2345", yaml_data, user_config)
 ```
 
-**Workdir derivation:** computed from the draft assembly path by replacing `assembly/draft` → `working`, appending `/<username>_curation/<tol_id>/` — or `<tol_id>.<v>` for release version v ≥ 2, so a re-release gets its own workdir and registry entry. `from_ticket` takes the version from the Jira `release_version` custom field (`get_release_version()`), falling back to the YAML value / 1 with a warning when it is empty. No separate `curations_dir` setting.
+**Workdir derivation:** computed from the draft assembly path by replacing `assembly/draft` → `working`, appending `/<username>_curation/<tol_id>/` — or `<tol_id>.<v>` for release version v ≥ 2, so a re-release gets its own workdir and registry entry — on every command, unless the ticket was set up with `setup --workdir PATH` (a new folder; for training). That marks the registry entry `workdir_override: true`, and `from_ticket` (`--yaml` included) then uses the stored `workdir`, since step history is keyed by workdir. `setup` refuses to change a registered ticket's workdir (`grit remove` and set up again). `--dry-run` always uses `dry_run_root()/<ticket>`. The curated dir never depends on the workdir. `from_ticket` takes the version from the Jira `release_version` custom field (`get_release_version()`), falling back to the YAML value / 1 with a warning when it is empty. No separate `curations_dir` setting.
 
 **Jira is read once per ticket, not per command:** after a Jira fetch, `from_ticket` stores the
 YAML path, `release_version` and teloseq in the ticket's registry entry (`jira` key,

@@ -109,12 +109,13 @@ class RegistryManager:
         status: str = "in_curation",
         hap1_prefix: str = "hap1",
         hap2_prefix: str = "hap2",
+        workdir_override: bool = False,
     ) -> None:
         """
         Add or update a ticket entry in the registry.
 
         Called from setup_curation. Idempotent — calling again updates
-        the status but preserves added_at.
+        the status but preserves added_at and a ``workdir_override`` marker.
         """
         self.dir.mkdir(exist_ok=True)
         tickets = self._load()
@@ -127,6 +128,8 @@ class RegistryManager:
             existing["workdir"] = str(workdir)
             existing["hap1_prefix"] = hap1_prefix
             existing["hap2_prefix"] = hap2_prefix
+            if workdir_override:
+                existing["workdir_override"] = True
         else:
             tickets.append(
                 {
@@ -138,6 +141,7 @@ class RegistryManager:
                     "status": status,
                     "hap1_prefix": hap1_prefix,
                     "hap2_prefix": hap2_prefix,
+                    **({"workdir_override": True} if workdir_override else {}),
                 }
             )
             log.info("Registry: added ticket %s (%s)", ticket_id, tol_id)

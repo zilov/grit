@@ -683,12 +683,13 @@ def show_ticket_history(
             f"  grit {step.replace('_', '-')} -t {ticket_id} --bsub-ram <higher value>"
         )
 
-    # Prefer the actually-used dir recorded by finalize_qc; fall back to deriving it:
-    # workdir = .../working/<user>_curation/<tol_id>/
-    # assembly_curated_dir = .../assembly/curated/<tol_id>.<release>/
+    # Prefer the actually-used dir recorded by finalize_qc, then the context's; without
+    # a context, walk up from workdir = .../working/<user>_curation/<tol_id>/
     curated_dir_out = tracker.get_output("finalize_qc", "curated_dir") if tracker else None
     if curated_dir_out:
         curated_dir = Path(curated_dir_out)
+    elif ctx:
+        curated_dir = ctx.assembly_curated_dir
     else:
         curated_base = workdir.parent.parent.parent / "assembly" / "curated"
         curated_dirs = sorted(curated_base.glob(f"{tol_id}.*")) if curated_base.exists() else []

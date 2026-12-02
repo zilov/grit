@@ -6,6 +6,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `grit setup --workdir PATH` sets up a ticket in a new directory of your choice (e.g. for training) instead of `working/<user>_curation/<tol_id>`; every later command uses it.
+
 ### Changed
 
 - Usage examples (README, `docs/examples.md`, `grit init`'s closing hint, tutorial 0) use ticket `RC-2345` instead of `RC-1234`, which fails `grit setup` on its draft haplotigs header.

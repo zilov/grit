@@ -25,6 +25,12 @@ def _wide_console(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_registry(tmp_path_factory, monkeypatch):
+    """Point the default registry at a temp dir, so tests never read the real ~/.grit."""
+    monkeypatch.setattr("grit.core.registry._DEFAULT_DIR", tmp_path_factory.mktemp("grit_home"))
+
+
+@pytest.fixture(autouse=True)
 def _busco_lineages(tmp_path_factory, monkeypatch):
     """Point BUSCO at a local lineages dir, so tests never depend on lustre."""
     from grit.steps.optional import busco_curated

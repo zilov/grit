@@ -1,6 +1,6 @@
 # TODO 67: `grit setup --workdir PATH` — override the ticket's workdir
 
-Status: design, not implemented.
+Status: implemented.
 
 ## Problem
 
@@ -40,8 +40,9 @@ on re-running `setup`.
 unchanged and ignores the argument — dry-run always lives in
 `dry_run_root()/<ticket>`.
 
-New context field `workdir_override: bool = False`, set when the workdir came
-from an override (flag or stored), so `run_setup` can write the marker back.
+No new context field: `add_ticket` updates an existing entry in place, so the
+marker survives a re-run of `setup`; `setup` passes `workdir_override=True` to
+`add_ticket` only when `--workdir` was given.
 
 `assembly_curated_dir` is untouched: still derived from the draft path, never
 from the workdir.
@@ -80,7 +81,7 @@ ctx = cls.from_yaml(..., workdir=workdir)
 `click.option("--workdir", type=click.Path(path_type=Path))` on `setup_cmd`.
 Validation is one function `_check_workdir_override(registry, ticket_id, path)`
 in `setup.py`, run before the context is built. It skips the checks when the
-normalised path equals the ticket's stored override (re-running setup on the
+normalised path equals the ticket's current workdir (re-running setup on the
 same path). Otherwise it raises `click.UsageError` on:
 
 1. **Normalise, don't resolve**: `Path(os.path.abspath(path))` — relative paths
@@ -91,13 +92,15 @@ same path). Otherwise it raises `click.UsageError` on:
    must be a new folder: PATH already exists". This keeps `grit remove`
    (`shutil.rmtree(workdir)`) and `cleanup` safe as they are today, and `setup`
    can never reuse a foreign `original.fa`.
-3. **Parent must exist and be writable** (`os.access(parent, W_OK)`). Catches
-   typos; `setup` does `mkdir -p` of the leaf + `recurate/`.
-4. **Not node-local**: nothing under `/tmp` (jobs on compute nodes would write
+3. **Not node-local**: nothing under `/tmp` (jobs on compute nodes would write
    to their own `/tmp`).
-5. **Not inside another ticket's workdir** (any registry entry): step records
+4. **Not inside another ticket's workdir** (any registry entry): step records
    would attach to the wrong ticket and `grit remove` of that ticket would
    delete this one. (Equal-to and ancestor-of are already ruled out by 2.)
+5. **A registered ticket's workdir is never changed**: a path different from the
+   ticket's current workdir → "`grit remove -t …` and set up again".
+
+No parent check: `mkdir -p` fails on its own.
 
 No location constraint beyond these — no `working/` requirement.
 
@@ -108,21 +111,18 @@ No location constraint beyond these — no `working/` requirement.
 | no marker | no | derived as today (unchanged behaviour) |
 | marker, stored W | no | keep W |
 | marker, stored W | W (same after normalising) | proceed, no checks |
-| any, current workdir W | X ≠ W, only `setup_curation` in history | register X with the marker; log that W is left on disk |
-| any, current workdir W | X ≠ W, later steps in history | `UsageError`: "has step history under W; `grit remove -t …` and set up again" |
+| any, current workdir W | X ≠ W | `UsageError`: "already set up in W; `grit remove -t …` and set up again" |
 
 Refuse rather than prompt: step records hold absolute `run_dir`/output paths
 under W, while canonical resolution re-globs `ctx.workdir` (`find_latest_dir`,
 `_step_output`) — a half-moved ticket resolves canonical files from two trees.
-`setup_curation`-only history is allowed because "wrong path right after setup"
-is the one realistic correction.
 
 There is no way to drop the marker short of `grit remove` + `setup` — not
 needed for training tickets.
 
-`run_setup` passes `workdir_override=ctx.workdir_override` to `add_ticket`,
-which stores the key (`True` only; absent otherwise, so existing entries are
-unchanged).
+`setup` passes `workdir_override=True` to `add_ticket` only when `--workdir`
+was given; `add_ticket` then stores the key (`True` only; an entry's existing
+marker is never removed, absent otherwise).
 
 ### 5. Modes
 
@@ -131,7 +131,8 @@ unchanged).
   nothing is registered. `cache_jira` still writes, as documented.
 - **`--dry-run --workdir PATH`**: allowed. Runs the same validation (filesystem
   checks against the real path; the "inside another ticket" check against the
-  sandbox registry), then prints `[dry-run] would create workdir → PATH` without
+  sandbox registry; the ticket's own sandbox entry is skipped, since its workdir
+  is always the sandbox's), then prints `[dry-run] would create workdir → PATH` without
   creating it. Everything else goes to the sandbox as usual —
   `ctx.workdir = dry_run_root()/<ticket>`, no marker stored in the sandbox
   registry.
@@ -140,7 +141,7 @@ unchanged).
 ### 6. Touch points (complete list from grep)
 
 Change:
-- `grit/core/context.py` — `from_yaml(workdir=)`, `workdir_override` field,
+- `grit/core/context.py` — `from_yaml(workdir=)`,
   `from_ticket(workdir_override=)` + always reading the entry; `workdir` field
   comment.
 - `grit/core/registry.py` — `add_ticket(..., workdir_override=False)` stores the
@@ -148,25 +149,15 @@ Change:
 - `grit/core/click_cli.py` — `build_context(..., workdir=None)`.
 - `grit/steps/pre_curation/setup.py` — `--workdir` option,
   `_check_workdir_override`, the §4 table, dry-run "would create" line,
-  `add_ticket(..., workdir_override=ctx.workdir_override)`.
+  `add_ticket(..., workdir_override=True)` when `--workdir` was given.
 - `grit/core/status.py:687-695` — the curated-dir fallback walks
   `workdir.parent.parent.parent / "assembly" / "curated"`, which is wrong for an
   overridden workdir; use `ctx.assembly_curated_dir` (derived from the draft
   path) when `ctx` was built, keep the walk only when it wasn't.
 
-Already correct, no change (they read `entry["workdir"]` or `ctx.workdir`):
-- `_state-update` / `_state_update_epilogue` (gets `ctx.workdir`), `RunTracker`,
-  `append_step`/`get_steps`/`patch_step_job_id`/`find_ticket_by_workdir`.
-- `status` (global + `-t`), `_resolve_tracker` (`untrack`/`retrack`),
-  `refresh_statuses`, `_refresh_pending_jobs`, `cleanup` (`grit/core/cleanup.py`),
-  `remove` (unchanged; its home/`/`/`len(parts) < 4` guard stays), `done`/`reopen`.
-- `require_workdir` (checks `ctx.workdir`).
-- `resolve_ticket` / `complete_ticket` — key on ticket and ToL ID, not path.
-  `resolve_ticket`'s ambiguity listing prints `Path(workdir).name`, which for an
-  override may not be the ToL ID; cosmetic.
-- Tutorial: `_value_opts()` picks up the new option automatically; no lesson
-  uses it, so `tests/test_tutorial.py` needs nothing.
-- No script under `grit/scripts/` builds a `working/` path.
+Already correct, no change: everything else reads `entry["workdir"]` or
+`ctx.workdir` (`_state-update`, `RunTracker`, registry step lookups, `status`,
+`untrack`/`retrack`, `cleanup`, `remove`, `require_workdir`, the tutorial).
 
 ### 7. Out of scope
 
@@ -193,12 +184,12 @@ Already correct, no change (they read `entry["workdir"]` or `ctx.workdir`):
 
 Setup tests:
 - relative path stored absolute; existing path (empty and non-empty) →
-  `UsageError` "must be a new folder"; parent missing → `UsageError`; `/tmp/...`
+  `UsageError` "must be a new folder"; `/tmp/...`
   → `UsageError`; inside another ticket's workdir → `UsageError`.
 - `add_ticket` stores `workdir_override: true` only for an override.
 - re-run: overridden ticket without `--workdir` keeps the stored path; same
-  `--workdir` → proceeds; different `--workdir` with only `setup_curation` →
-  moved; with a later step → `UsageError`; non-overridden ticket re-run → derived.
+  `--workdir` → proceeds; different `--workdir` → `UsageError`; non-overridden
+  ticket re-run → derived.
 - `--print-only --workdir X` writes no registry entry and creates nothing;
   `--dry-run --workdir X` validates, prints the would-create line, does not
   create X, and uses the sandbox workdir.
@@ -221,8 +212,8 @@ End to end: a step after `setup --workdir X` records into the ticket
   > ticket was set up with `setup --workdir PATH` (a new folder; for training).
   > That marks the registry entry `workdir_override: true`, and `from_ticket`
   > (`--yaml` included) then uses the stored `workdir`, since step history is
-  > keyed by workdir. `setup` refuses to change a ticket's workdir once steps
-  > other than `setup_curation` have run. `--dry-run` always uses
+  > keyed by workdir. `setup` refuses to change a registered ticket's workdir
+  > (`grit remove` and set up again). `--dry-run` always uses
   > `dry_run_root()/<ticket>`. The curated dir never depends on the workdir.
 
   (the `from_ticket` release-version sentence stays.)
@@ -236,7 +227,7 @@ End to end: a step after `setup --workdir X` records into the ticket
 - **Existing path**: `--workdir` must be a new folder; an existing path, empty
   or not, is an error. `grit remove` unchanged.
 - **Location**: no constraint beyond the basic checks in §3.
-- **Changing the workdir after later steps**: refused.
+- **Changing a registered ticket's workdir**: refused (`grit remove` + `setup`).
 - **Re-running setup**: a ticket set up with `--workdir` keeps its stored path
   (registry marker `workdir_override: true`); a ticket without it is derived
   exactly as today.
