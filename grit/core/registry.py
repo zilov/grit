@@ -19,10 +19,14 @@ Registry record format:
 
 ``cleaned_up`` is only set (to True) once ``grit cleanup`` has processed a
 done ticket with no errors; absent/false means it hasn't been cleaned yet.
+``done_at`` is set when a ticket is marked done.
 
-Durability. The registry is the only record of step history, and it is written
-from every login and compute node over NFS, so reads and writes are deliberately
-defensive:
+Step history is not kept here: it lives in each workdir's ``.grit/runs.jsonl``
+(see ``RunTracker``), archived to ``history/<ticket>.jsonl`` beside the registry
+when a ticket is marked done. So only interactive commands write the registry.
+
+Durability. The registry is the only list of tickets, so reads and writes are
+deliberately defensive:
 
 * reading fails closed — an existing but unparseable registry raises
   ``RegistryError`` rather than reading as ``[]``, because an empty read
@@ -34,8 +38,8 @@ defensive:
   concurrent writers cannot splice each other's partial output, and files are
   created mode 0600.
 
-Writes are still not serialised across hosts: a concurrent read-modify-write can
-lose a record. That fix is a storage-format decision, tracked separately.
+Writes are not serialised: two interactive commands at once can still lose a
+registry write (a status or Jira cache is re-derived; a lost ``add_ticket`` shows).
 """
 
 from __future__ import annotations
@@ -158,11 +162,13 @@ class RegistryManager:
         self._save(tickets)
 
     def update_status(self, ticket_id: str, status: str) -> None:
-        """Update the status of any ticket."""
+        """Update the status of any ticket; on 'done' stamp done_at and archive its history."""
         tickets = self._load()
         for t in tickets:
             if t["ticket_id"] == ticket_id:
                 t["status"] = status
+                if status == "done":
+                    self._stamp_done(t)
                 self._save(tickets)
                 log.debug("Registry: %s → %s", ticket_id, status)
                 return
@@ -194,6 +200,7 @@ class RegistryManager:
             return None
         tickets = [t for t in tickets if t["ticket_id"] != ticket_id]
         self._save(tickets)
+        self.archive_path(ticket_id).unlink(missing_ok=True)
         log.info("Registry: deleted ticket %s (%s)", ticket_id, removed.get("tol_id", ""))
         return removed
 
@@ -237,41 +244,9 @@ class RegistryManager:
             done = [t for t in done if not t.get("cleaned_up")]
         return done[-limit:] if limit is not None else done
 
-    def append_step(self, workdir: Path, record: dict) -> None:
-        """Append a step record to the ticket matching workdir."""
-        tickets = self._load()
-        for t in tickets:
-            if Path(t["workdir"]) == workdir:
-                t.setdefault("steps", []).append(record)
-                self._save(tickets)
-                return
-        log.warning("Registry: no ticket found for workdir %s", workdir)
-
-    def get_steps(self, workdir: Path, step: str | None = None) -> list[dict]:
-        """Return step records for ticket at workdir, optionally filtered by step name."""
-        tickets = self._load()
-        for t in tickets:
-            if Path(t["workdir"]) == workdir:
-                steps = t.get("steps", [])
-                return [r for r in steps if step is None or r.get("step") == step]
-        return []
-
-    def patch_step_job_id(self, workdir: Path, step: str, run_dir: Path, job_id: str) -> None:
-        """Set job_id on the latest started entry for (step, run_dir)."""
-        tickets = self._load()
-        for t in tickets:
-            if Path(t["workdir"]) == workdir:
-                steps = t.get("steps", [])
-                for r in reversed(steps):
-                    if (
-                        r.get("step") == step
-                        and r.get("run_dir") == str(run_dir)
-                        and r.get("status") == "started"
-                    ):
-                        r["job_id"] = job_id
-                        self._save(tickets)
-                        return
-        log.debug("Registry: job_id patch target not found for %s/%s", step, run_dir)
+    def archive_path(self, ticket_id: str) -> Path:
+        """Where a done ticket's step history is archived."""
+        return self.dir / "history" / f"{ticket_id}.jsonl"
 
     def refresh_statuses(self) -> None:
         """
@@ -280,6 +255,7 @@ class RegistryManager:
         Skips done tickets.
         """
         from grit.core.manifests import STEP_TO_STATUS
+        from grit.core.run_tracker import RunTracker
 
         self._refresh_pending_jobs()
 
@@ -291,7 +267,7 @@ class RegistryManager:
             workdir = Path(ticket["workdir"])
             if not workdir.exists():
                 continue
-            history = ticket.get("steps", [])
+            history = RunTracker(workdir, registry=self).history()
             success_steps = [r["step"] for r in history if r.get("status") == "success"]
             if not success_steps:
                 continue
@@ -306,6 +282,7 @@ class RegistryManager:
                 new_status = STEP_TO_STATUS.get("agp_copied", new_status)
             if new_status == "done":
                 ticket["status"] = "done"
+                self._stamp_done(ticket)
                 changed = True
             elif new_status != ticket["status"]:
                 ticket["status"] = new_status
@@ -404,6 +381,15 @@ class RegistryManager:
             tracker.finish(step, run_dir, "success", outputs=outputs or None)
         elif authoritative and not outputs:
             tracker.finish(step, run_dir, "failed")
+
+    def _stamp_done(self, ticket: dict) -> None:
+        """Set done_at and archive the workdir history (the workdir may be purged later)."""
+        ticket["done_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        runs = Path(ticket["workdir"]) / ".grit" / "runs.jsonl"
+        if not runs.exists():
+            return
+        self.archive_path(ticket["ticket_id"]).parent.mkdir(parents=True, exist_ok=True)
+        self._atomic_write(self.archive_path(ticket["ticket_id"]), runs.read_text())
 
     def _load(self) -> list[dict]:
         """Return the registry document; raise RegistryError if it exists but is unreadable."""

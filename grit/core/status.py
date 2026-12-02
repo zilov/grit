@@ -44,13 +44,8 @@ def _prior_month_bounds(
 
 
 def _last_ticket_timestamp(ticket: dict) -> datetime.datetime | None:
-    """Best-effort timestamp for when a ticket last changed — latest step, else added_at."""
-    steps = ticket.get("steps", [])
-    if steps:
-        parsed = _parse_ts(steps[-1].get("timestamp", ""))
-        if parsed:
-            return parsed
-    return _parse_ts(ticket.get("added_at", ""))
+    """Best-effort timestamp for when a ticket was done — done_at, else added_at."""
+    return _parse_ts(ticket.get("done_at", "")) or _parse_ts(ticket.get("added_at", ""))
 
 
 def _ticket_age_display(added_at: str) -> str:

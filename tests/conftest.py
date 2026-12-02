@@ -194,7 +194,7 @@ def fake_workdir(tmp_path, mock_ctx):
         ("pretext_to_asm", pta_ts, pta_dir),
         ("hic_remapping", hic_ts, hic_dir),
     ]:
-        reg.append_step(
+        seed_step(
             tmp_path,
             {
                 "step": step,
@@ -210,3 +210,19 @@ def fake_workdir(tmp_path, mock_ctx):
     mock_ctx.tracker = RunTracker(tmp_path, registry=reg)
 
     return tmp_path
+
+
+def seed_step(workdir: _Path, record: dict) -> None:
+    """Append *record* to *workdir*'s step history, as RunTracker does."""
+    from grit.core.run_tracker import RUNS_FILE, append_record
+
+    (workdir / ".grit").mkdir(parents=True, exist_ok=True)
+    append_record(workdir / ".grit" / RUNS_FILE, record)
+
+
+def steps_of(workdir: _Path, step: str | None = None) -> list[dict]:
+    """Return *workdir*'s step records, optionally only *step*'s."""
+    from grit.core.run_tracker import RUNS_FILE, read_records
+
+    records = read_records(workdir / ".grit" / RUNS_FILE)
+    return [r for r in records if step is None or r.get("step") == step]

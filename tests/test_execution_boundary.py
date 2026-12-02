@@ -28,6 +28,7 @@ from grit.utils.helpers import (
     build_bsub_opts,
     write_fake_outputs,
 )
+from tests.conftest import seed_step, steps_of
 
 BANNER = "Job <4242> is submitted to queue <normal>."
 
@@ -448,7 +449,7 @@ def seeded(tmp_path, monkeypatch):
     run_dir.mkdir(parents=True)
     reg = RegistryManager()
     reg.add_ticket("RC-1234", "sDipInt39", "species", workdir)
-    reg.append_step(
+    seed_step(
         workdir,
         {"step": "rename_and_orient", "status": "started", "run_dir": str(run_dir)},
     )
@@ -472,7 +473,7 @@ def _state_update(workdir, run_dir, *extra, step="rename_and_orient"):
 
 
 def _last_record(reg, workdir):
-    return reg.get_steps(workdir, "rename_and_orient")[-1]
+    return steps_of(workdir, "rename_and_orient")[-1]
 
 
 def test_state_update_success_records_outputs_found_on_disk(seeded):
@@ -492,13 +493,13 @@ def test_state_update_success_records_outputs_found_on_disk(seeded):
 def test_state_update_success_with_no_outputs_leaves_the_run_started(seeded):
     """An exit-0 job whose outputs are absent is not evidence of success, nor of failure."""
     reg, workdir, run_dir = seeded
-    reg.patch_step_job_id(workdir, "rename_and_orient", run_dir, "77")
+    RunTracker(workdir, registry=reg).record_job("rename_and_orient", run_dir, "77")
 
     result = _state_update(workdir, run_dir, "--status", "success", "--job-id", "77")
 
     assert result.exit_code == 0, result.output
-    records = reg.get_steps(workdir, "rename_and_orient")
-    assert [r["status"] for r in records] == ["started"]
+    records = steps_of(workdir, "rename_and_orient")
+    assert [r["status"] for r in records] == ["started", "started"]
     pending = RunTracker(workdir, registry=reg).pending_jobs()
     assert [r["job_id"] for r in pending] == ["77"]
 
@@ -506,9 +507,7 @@ def test_state_update_success_with_no_outputs_leaves_the_run_started(seeded):
 def _started_hic_run(reg, workdir, *maps):
     run_dir = workdir / "hic_remapping" / "2026-01-01T00_00_00_hap1"
     (run_dir / "pretext_maps_processed").mkdir(parents=True)
-    reg.append_step(
-        workdir, {"step": "hic_remapping", "status": "started", "run_dir": str(run_dir)}
-    )
+    seed_step(workdir, {"step": "hic_remapping", "status": "started", "run_dir": str(run_dir)})
     for name in maps:
         (run_dir / "pretext_maps_processed" / name).write_text("x")
     return run_dir
@@ -521,7 +520,7 @@ def test_state_update_success_with_partial_outputs_leaves_the_run_started(seeded
     result = _state_update(workdir, run_dir, "--status", "success", step="hic_remapping")
 
     assert result.exit_code == 0, result.output
-    assert [r["status"] for r in reg.get_steps(workdir, "hic_remapping")] == ["started"]
+    assert [r["status"] for r in steps_of(workdir, "hic_remapping")] == ["started"]
 
 
 def test_state_update_success_with_manifest_outputs_records_success(seeded):
@@ -533,7 +532,7 @@ def test_state_update_success_with_manifest_outputs_records_success(seeded):
     result = _state_update(workdir, run_dir, "--status", "success", step="hic_remapping")
 
     assert result.exit_code == 0, result.output
-    record = reg.get_steps(workdir, "hic_remapping")[-1]
+    record = steps_of(workdir, "hic_remapping")[-1]
     assert record["status"] == "success"
     assert set(record["outputs"]) == {"hap1_pretext", "hap1_normal_pretext"}
 
@@ -545,21 +544,21 @@ def test_state_update_sex_matcher_success_requires_best_match_in_the_run_dir(
     reg, workdir, _ = seeded
     run_dir = workdir / "sex_matcher" / "2026-01-01T00_00_00"
     run_dir.mkdir(parents=True)
-    reg.append_step(workdir, {"step": "sex_matcher", "status": "started", "run_dir": str(run_dir)})
+    seed_step(workdir, {"step": "sex_matcher", "status": "started", "run_dir": str(run_dir)})
     if best_match:
         (run_dir / "Best_match_1.txt").write_text("x")
 
     result = _state_update(workdir, run_dir, "--status", "success", step="sex_matcher")
 
     assert result.exit_code == 0, result.output
-    assert reg.get_steps(workdir, "sex_matcher")[-1]["status"] == expected
+    assert steps_of(workdir, "sex_matcher")[-1]["status"] == expected
 
 
 def test_state_update_untracked_with_no_outputs_keeps_the_marker(seeded):
     reg, workdir, _ = seeded
     run_dir = workdir / "rename_and_orient" / "2026-01-02T00_00_00"
     run_dir.mkdir(parents=True)
-    reg.append_step(
+    seed_step(
         workdir, {"step": "rename_and_orient", "status": "untracked", "run_dir": str(run_dir)}
     )
 
@@ -602,7 +601,7 @@ def test_state_update_for_an_unregistered_workdir_writes_nothing(seeded, tmp_pat
     result = _state_update(stray, stray / "run", "--status", "success")
 
     assert result.exit_code == 0, result.output
-    assert reg.get_steps(stray) == []
+    assert steps_of(stray) == []
     assert _last_record(reg, workdir)["status"] == "started"
 
 

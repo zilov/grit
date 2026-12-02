@@ -12,7 +12,7 @@ from click.testing import CliRunner
 
 from grit.core.click_cli import cli
 from grit.core.registry import RegistryManager
-from tests.conftest import TEST_USER_CONFIG, plain
+from tests.conftest import TEST_USER_CONFIG, plain, steps_of
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +97,7 @@ def test_untrack_dry_run_targets_dry_run_registry(tmp_path, dry_run_dir, _patch_
     result = runner.invoke(cli, ["--dry-run", "untrack", "-t", "RC-DRY", "-r", run_id(run_dir)])
 
     assert result.exit_code == 0, result.output
-    runs = reg.get_steps(workdir, "rename_and_orient")
+    runs = steps_of(workdir, "rename_and_orient")
     assert runs[-1]["status"] == "untracked"
 
 

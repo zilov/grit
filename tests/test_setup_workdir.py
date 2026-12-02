@@ -13,7 +13,7 @@ from grit.core.context import CurationContext
 from grit.core.registry import RegistryManager
 from grit.steps.pre_curation import setup as setup_mod
 from grit.steps.pre_curation.setup import _check_workdir_override, run_setup
-from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, plain
+from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, plain, steps_of
 from tests.test_jira_cache import _jira
 
 DERIVED = CurationContext.from_yaml("RC-1", TEST_YAML_HAP1, TEST_USER_CONFIG).workdir
@@ -159,7 +159,7 @@ def test_step_after_setup_workdir_records_into_ticket(_setup, _scp, tmp_path, re
     assert rerun.workdir == wd
     run_dir = rerun.tracker.start("pretext_to_asm", "RC-1", "sDipInt39")
     rerun.tracker.finish("pretext_to_asm", run_dir, "success")
-    assert [s["step"] for s in reg.get_steps(wd, "pretext_to_asm")] == ["pretext_to_asm"] * 2
+    assert [s["step"] for s in steps_of(wd, "pretext_to_asm")] == ["pretext_to_asm"] * 2
 
     run_setup(rerun)  # re-run without --workdir keeps the marker
     assert reg.find_ticket("RC-1")["workdir_override"] is True
