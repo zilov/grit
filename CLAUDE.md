@@ -252,14 +252,28 @@ External config: `~/.grit/grit_curation_config.yaml` (not committed) — run `gr
 
 ### Registry durability
 
-`RegistryManager` is the only record of step history and is written from every
-login *and* compute node over NFS, so `grit/core/registry.py` is deliberately
-defensive and must stay that way:
+Step history is not in the registry. It lives in `<workdir>/.grit/runs.jsonl`,
+owned by `RunTracker` (`grit/core/run_tracker.py`): append-only, one JSON record
+per line, each written with a single `O_APPEND` `write()` (`append_record()`),
+created `0660` so a colleague's epilogue can append. Never rewrite or
+read-modify-write it — lustre serialises `O_APPEND` across clients, which is
+what lets compute-node epilogues and the curator write without a lock (NFS does
+not, so `setup --workdir` refuses a non-lustre path). `record_job()` appends a
+second `started` record carrying `job_id` rather than patching. Every record
+carries `user` (the OS user) and `grit_version`. `read_records()` caches each
+file per process by byte offset and skips a line that isn't JSON. `done`
+(`update_status(..., "done")`) stamps `done_at` and archives the file to
+`~/.grit/history/<ticket>.jsonl`, which `history()` reads once the workdir file
+is gone; `delete_ticket` removes it.
+
+`RegistryManager` is now the ticket list only and is written only by
+interactive commands, but it is still the only list of tickets, so
+`grit/core/registry.py` is deliberately defensive and must stay that way:
 
 - **Reads fail closed.** An existing but unparseable registry raises
   `RegistryError` (a `ClickException`, so the curator sees a message, not a
   traceback). Never make `_load()` return `[]` on a read error — an empty read
-  followed by any write erases every ticket and all step history.
+  followed by any write erases every ticket.
 - **Every write keeps the version it replaces**: `grit_registry.json.bak`, plus a
   once-a-day `grit_registry.<date>.json` snapshot (last `SNAPSHOT_RETENTION`
   kept). The `RegistryError` message lists them as `cp` commands.
@@ -267,8 +281,9 @@ defensive and must stay that way:
   named for the writing host and pid (never a shared `grit_registry.tmp`) and
   chmods 0600. Add new registry-adjacent files through it too.
 
-Concurrent read-modify-write can still lose a record; serialising that is a
-storage-format decision (`CORR-02`), not something to improvise per call site.
+Two interactive commands at once can still lose a registry write (a status or
+Jira cache is re-derived; a lost `add_ticket` shows). If anything starts writing
+the registry from compute nodes again, that needs a lock (`TODO/done/63_registry_lock.md`).
 
 ## Key conventions
 
@@ -296,7 +311,7 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   recovery paths that finish *without* `untracked` (`_refresh_pending_jobs`,
   `_resolve_gone_job`, `status`'s bjobs fallback, `sex_matcher`'s resubmit
   guard) only act on records with `status="started"`, which an untracked run
-  never has — for the same reason `record_job()` finds nothing to patch, so an
+  never has — for the same reason `record_job()` records nothing for it, so an
   untracked bsub run stores no `job_id` and can't be recovered via bjobs.
   The resolvers' filesystem fallbacks honour the marker too: `find_latest_dir()`
   never returns a run dir whose latest record is `untracked` (for any caller), so
