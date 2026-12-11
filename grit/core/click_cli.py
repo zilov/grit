@@ -120,8 +120,33 @@ def load_yaml_override(state: GlobalState) -> dict | None:
         return yaml.safe_load(f)
 
 
+def _interactive() -> bool:
+    return sys.stdin.isatty()
+
+
+def owner_check(state: GlobalState, ticket: str):
+    """Callback for from_ticket(detect_owner=): accept a detected owner, asking first on a write."""
+
+    def accept(owner: str) -> None:
+        if state.print_only:
+            log.warning("%s is %s's ticket; using their workdir", ticket, owner)
+            return
+        if not _interactive():
+            raise click.UsageError(f"{ticket} is {owner}'s ticket; add -U {owner} to write to it.")
+        if not click.confirm(f"{ticket} is {owner}'s ticket. Write to their history?"):
+            raise click.UsageError(f"Not writing to {owner}'s {ticket}.")
+        state.user = owner
+        os.umask(0o002)  # same as -U: their cleanup rewrites our files
+
+    return accept
+
+
 def build_context(
-    state: GlobalState, *, refresh_jira: bool = False, workdir: Path | None = None
+    state: GlobalState,
+    *,
+    refresh_jira: bool = False,
+    workdir: Path | None = None,
+    detect_owner: bool = True,
 ) -> CurationContext:
     user_config = load_user_config(Path(state.config_path))
     yaml_override = load_yaml_override(state)
@@ -136,6 +161,7 @@ def build_context(
         refresh_jira=refresh_jira,
         workdir_override=workdir,
         owner=getattr(state, "user", None),
+        detect_owner=owner_check(state, state.ticket) if detect_owner else None,
     )
 
 
@@ -364,17 +390,22 @@ def _resolve_tracker(ctx, ticket, user=None):
     from grit.core.registry import RegistryManager
     from grit.core.run_tracker import RunTracker
 
-    if user:
-        return CurationContext.from_ticket(
+    dry_run = getattr(ctx.obj, "dry_run", False)
+    reg = RegistryManager.for_run(dry_run)
+    entry = None
+    if not user:
+        ticket = reg.resolve_ticket(ticket)
+        entry = reg.find_ticket(ticket)
+    if entry is None and not dry_run:
+        foreign = CurationContext.from_ticket(
             ticket,
             load_user_config(Path(ctx.obj.config_path)),
             yaml_override=load_yaml_override(ctx.obj),
-            dry_run=getattr(ctx.obj, "dry_run", False),
             owner=user,
-        ).tracker
-    reg = RegistryManager.for_run(getattr(ctx.obj, "dry_run", False))
-    ticket = reg.resolve_ticket(ticket)
-    entry = reg.find_ticket(ticket)
+            detect_owner=owner_check(ctx.obj, ticket),
+        )
+        if foreign.foreign:
+            return foreign.tracker
     if entry is None:
         click.echo(f"Ticket {ticket} not found in registry.", err=True)
         raise SystemExit(1)

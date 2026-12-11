@@ -6,6 +6,7 @@ import datetime
 import getpass
 from pathlib import Path
 
+import click
 from rich.table import Table
 
 from grit.utils.output import console, print_curation_results, print_tip, shorten_path
@@ -468,9 +469,6 @@ def show_ticket_history(
     from grit.utils.helpers import _check_bjobs, lsf_cluster
 
     ticket = None if owner else registry.find_ticket(ticket_id)
-    if ticket is None and not owner:
-        console.print(f"[red]Ticket {ticket_id} not found in registry.[/red]")
-        return
 
     # Build CurationContext for summary + canonical files (requires Jira access
     # unless yaml_override is set)
@@ -489,10 +487,18 @@ def show_ticket_history(
             print_only=not dry_run,
             dry_run=dry_run,
             owner=owner,
+            detect_owner=lambda o: console.print(f"[yellow]{ticket_id} is {o}'s ticket.[/yellow]"),
         )
+    except click.UsageError:
+        raise
     except Exception as exc:
         console.print(f"[dim]Could not build curation context: {exc}[/dim]")
 
+    if ctx is not None and ctx.foreign:
+        owner = ctx.username
+    if ticket is None and not owner:
+        console.print(f"[red]Ticket {ticket_id} not found in registry.[/red]")
+        return
     if owner:
         if ctx is None:
             return

@@ -331,6 +331,13 @@ the registry from compute nodes again, that needs a lock (`TODO/done/63_registry
   `assembly_curated_dir`/`curated_pretext_maps_nfs` into `PATH/curated/` and
   `pp` refuses (`ctx.forked_from`) — her recorded paths are only read. See
   `TODO/done/65_cross_user.md`.
+  Without `-U`, an unregistered ticket whose derived workdir is missing is looked
+  up as `working/*_curation/<name>` (`_find_owner`, via
+  `from_ticket(detect_owner=callback)`): one match is the owner, several a
+  `UsageError`. `status` passes a callback that only prints; steps and
+  `untrack`/`retrack` pass `owner_check()` (`click_cli.py`): `--print-only` accepts
+  with a warning, a write asks `[y/N]` (refused off a tty) and then
+  acts like `-U`. `setup` passes `build_context(detect_owner=False)`.
 - **No global state** — everything flows through `ctx`
 - **`print_only` everywhere** — every step respects `ctx.print_only`; `_run()` enforces it
 - **`--dry-run`** — a separate mode from `print_only`, for exercising step-sequencing/

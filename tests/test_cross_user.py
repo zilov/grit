@@ -12,7 +12,7 @@ from click.testing import CliRunner
 from grit.core.click_cli import cli
 from grit.core.context import CurationContext
 from grit.core.registry import RegistryManager
-from grit.core.run_tracker import RunTracker
+from grit.core.run_tracker import RunTracker, run_id
 from grit.utils.helpers import _submit_bsub, write_fake_outputs
 from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, plain, seed_step, steps_of
 
@@ -231,3 +231,71 @@ def test_fork_refuses_a_ticket_already_mine(forked):
     result = _grit(tmp_path, "fork", "-t", "RC-9", "-U", "alice", "--workdir", str(tmp_path / "f2"))
     assert result.exit_code == 2
     assert "already in your registry" in result.output
+
+
+# --- owner detection without -U (TODO 69) ---
+
+
+def test_status_finds_the_owner_without_user(alice):
+    tmp_path, _, workdir = alice
+    seed_step(workdir, {"step": "qv", "status": "success", "run_dir": "r", "user": "alice"})
+    result = _grit(tmp_path, "status", "-t", "RC-9")
+    assert result.exit_code == 0, result.output
+    assert "alice_curation" in plain(result.output)
+    assert "not found in registry" not in result.output
+    assert not (RegistryManager().find_ticket("RC-9"))
+
+
+def test_two_owners_are_ambiguous(alice):
+    tmp_path, _, workdir = alice
+    (workdir.parent.parent / "bob_curation" / workdir.name).mkdir(parents=True)
+    result = _grit(tmp_path, "status", "-t", "RC-9")
+    assert result.exit_code == 2
+    assert "alice, bob" in result.output
+
+
+def _untrack(alice, monkeypatch, interactive, answer=""):
+    tmp_path, _, workdir = alice
+    run_dir = str(workdir / "qv" / "r1")
+    seed_step(workdir, {"step": "qv", "status": "success", "run_dir": run_dir, "user": "alice"})
+    monkeypatch.setattr("grit.core.click_cli._interactive", lambda: interactive)
+    mask = os.umask(0o022)
+    try:
+        base = ["--config", str(tmp_path / "cfg.yaml"), "--yaml", str(tmp_path / "RC-9.yaml")]
+        result = CliRunner().invoke(
+            cli, [*base, "untrack", "-t", "RC-9", "-r", run_id(run_dir)], input=answer
+        )
+    finally:
+        os.umask(mask)
+    return result, RunTracker(workdir).history("qv")[-1]
+
+
+def test_write_asks_before_touching_their_history(alice, monkeypatch):
+    result, last = _untrack(alice, monkeypatch, True, "y\n")
+    assert result.exit_code == 0, result.output
+    assert last["status"] == "untracked" and last["user"] == ME
+
+
+@pytest.mark.parametrize(("interactive", "answer"), [(True, "n\n"), (False, "")])
+def test_write_refused_without_a_yes(alice, monkeypatch, interactive, answer):
+    result, last = _untrack(alice, monkeypatch, interactive, answer)
+    assert result.exit_code == 2, result.output
+    assert "-U alice" in result.output or "Not writing" in result.output
+    assert last["status"] == "success"
+
+
+def test_my_own_ticket_is_never_detected(alice):
+    tmp_path, data, workdir = alice
+    mine = workdir.parent.parent / f"{ME}_curation" / workdir.name
+    RegistryManager().add_ticket("RC-9", "sDipInt39", "sp", mine)
+    ctx = CurationContext.from_ticket(
+        "RC-9", TEST_USER_CONFIG, yaml_override=data, detect_owner=lambda o: 1 / 0
+    )
+    assert not ctx.foreign
+
+
+def test_print_only_step_uses_the_detected_workdir(alice):
+    tmp_path, _, workdir = alice
+    result = _grit(tmp_path, "--print-only", "qv", "-t", "RC-9")
+    assert result.exit_code == 0, result.output
+    assert str(workdir) in plain(result.output)

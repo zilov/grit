@@ -13,7 +13,7 @@ import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import click
 import yaml
@@ -256,12 +256,14 @@ class CurationContext:
         refresh_jira: bool = False,
         workdir_override: Path | None = None,
         owner: str | None = None,
+        detect_owner: Callable[[str], None] | None = None,
     ) -> "CurationContext":
         """
         Build context from the registry's cached Jira fields, else Jira (or yaml_override).
 
         With *owner* (another curator's username) the workdir is theirs and no registry
-        is read or written.
+        is read or written. With *detect_owner*, an unregistered ticket whose workdir
+        exists only under one colleague becomes theirs once the callback returns.
         """
         if owner:
             if dry_run:
@@ -322,10 +324,7 @@ class CurationContext:
 
         teloseq = f"--teloseq {teloseq_raw}" if teloseq_raw else ""
 
-        ctx = cls.from_yaml(
-            ticket_id,
-            yaml_data,
-            user_config,
+        yaml_kwargs = dict(
             teloseq=teloseq,
             print_only=print_only,
             dry_run=dry_run,
@@ -334,6 +333,13 @@ class CurationContext:
             yaml_path=yaml_path,
             workdir=workdir_override,
         )
+        ctx = cls.from_yaml(ticket_id, yaml_data, user_config, **yaml_kwargs)
+        if detect_owner and not (owner or entry or ctx.dry_run or ctx.workdir.exists()):
+            owner = _find_owner(ticket_id, ctx.workdir)
+            if owner:
+                detect_owner(owner)
+                user_config = {**user_config, "username": owner}
+                ctx = cls.from_yaml(ticket_id, yaml_data, user_config, **yaml_kwargs)
         forked_from = entry.get("forked_from")
         if forked_from:  # a fork never publishes over its source's release or maps
             ctx = replace(
@@ -343,6 +349,20 @@ class CurationContext:
                 forked_from=forked_from,
             )
         return replace(ctx, chromosome_list_files=chr_lists, foreign=bool(owner))
+
+
+def _find_owner(ticket_id: str, my_workdir: Path) -> str | None:
+    """The one other curator with a workdir for this ticket; UsageError if several."""
+    owners = sorted(
+        p.parent.name.removesuffix("_curation")
+        for p in my_workdir.parent.parent.glob(f"*_curation/{my_workdir.name}")
+        if p.is_dir()
+    )
+    if len(owners) > 1:
+        raise click.UsageError(
+            f"{ticket_id} has workdirs for {', '.join(owners)}; pick one with -U USERNAME."
+        )
+    return owners[0] if owners else None
 
 
 def _jira_int(raw: Any) -> int | None:

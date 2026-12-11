@@ -473,7 +473,7 @@ def setup_cmd(ctx, workdir):
         workdir = _check_workdir_override(
             RegistryManager.for_run(state.dry_run), state.ticket, workdir, dry_run=state.dry_run
         )
-    curation_ctx = build_context(state, refresh_jira=True, workdir=workdir)
+    curation_ctx = build_context(state, refresh_jira=True, workdir=workdir, detect_owner=False)
     try:
         run_setup(curation_ctx, workdir_override=workdir)
     except Exception:
