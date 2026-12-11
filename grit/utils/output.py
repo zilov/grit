@@ -67,6 +67,8 @@ def print_curation_results(tracker, workdir, tol_id: str, curated_dir=None) -> N
         lines.append(f"[bold]Autosomes    :[/bold] {r.autosomes}")
     if r.allosomes:
         lines.append(f"[bold]Allosomes    :[/bold] {r.allosomes}")
+    if r.b_chromosomes:
+        lines.append(f"[bold]B chromosomes:[/bold] {r.b_chromosomes}")
 
     if r.cuts is not None:
         lines.append(f"[bold]Curation     :[/bold] {r.breaks} breaks, {r.cuts + r.joins} joins")

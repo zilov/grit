@@ -29,6 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **B chromosomes are no longer counted as autosomes**: the Curation Results panel (`grit status`, end of finalize-qc) shows them on their own line, `B chromosomes: B1B2B3`, the format the Jira form takes. RC-5574 had read 22 autosomes for 18 plus B1–B4.
 - A `hap3` pretext-to-asm file could pass the "no haplotype token" filters and be picked up as hap1's (or a single-hap ticket's) FASTA, chromosome list or AGP.
 
 ## [0.6.4] - 2026-11-17
