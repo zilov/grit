@@ -6,6 +6,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
 ### Added
 
 - **After upgrading, run `grit init` once**: it moves each ticket's step history from the registry into its workdir's `.grit/runs.jsonl` (done tickets also to `~/.grit/history/`), and prints how many tickets moved and the registry size before and after. Running it again changes nothing. Until then, commands stop with "Run `grit init` once to migrate step history to v0.7.0".
