@@ -111,3 +111,13 @@ def test_init_offers_completion_when_config_exists(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["init"], input="y\n")
     assert "already exists" in result.output
     assert init.COMPLETION_SNIPPET in (tmp_path / ".bashrc").read_text()
+
+
+def test_init_skips_completion_prompt_when_already_in_bashrc(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bashrc").write_text(init.COMPLETION_SNIPPET)
+    config = tmp_path / "cfg.yaml"
+    config.write_text("x: 1")
+    monkeypatch.setattr(init, "DEFAULT_CONFIG_PATH", config)
+    result = CliRunner().invoke(cli, ["init"])
+    assert "bashrc" not in result.output

@@ -226,9 +226,11 @@ def init_cmd():
 
     migrate_v070.migrate(RegistryManager())
 
+    if init.completion_enabled():
+        return
     if click.confirm("Enable Tab completion for grit in ~/.bashrc?", default=True):
-        added = init.enable_completion()
-        click.echo("Added to ~/.bashrc; open a new shell." if added else "Already in ~/.bashrc.")
+        init.enable_completion()
+        click.echo("Added to ~/.bashrc; open a new shell.")
     else:
         click.echo(f"To enable it later, add to ~/.bashrc:\n{init.COMPLETION_SNIPPET}")
 

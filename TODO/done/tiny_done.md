@@ -292,3 +292,6 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   `[XYZW]` and is counted as an autosome. Split them out (chrom ID `^B\d+$`,
   case-insensitive), keep them out of the autosome count, and add a
   `CurationResults.b_chromosomes` field; omit the line when there are none.
+- [x] **`grit init` repeats the completion prompt** — once `~/.bashrc` has the
+  grit completion line, `init` skips the question and the "Already in
+  ~/.bashrc." message (`init.completion_enabled()`).
