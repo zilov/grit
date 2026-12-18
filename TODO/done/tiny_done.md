@@ -298,3 +298,8 @@ Closed items moved from `TODO/tiny.md`, oldest first.
 - [x] **Tab completes paths** — `find-reference --local`, `fastga`/`busco-synteny
   --reference` and `blast-target --headers` were plain text options, so bash
   completion offered nothing; they are `click.Path()` now.
+
+- [x] **finalize-qc publishes a stale Hi-C map silently** — RC-4924 published to NFS a hap1 map
+  built from an older assembly while a newer canonical FASTA existed. Fixed: `_copy_map` logs a
+  warning naming both files when the map predates the FASTA (reusing `hic_remapping._fasta_newer`),
+  and still copies; skipped under `--print-only` and for an explicit map override.
