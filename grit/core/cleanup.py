@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import shutil
 from pathlib import Path
 
@@ -31,17 +32,20 @@ _STEPS_KEEP_LATEST = [
     "qv",
     "busco_curated",
     "busco_synteny",
+    "microchromosome_second_shot",
+    "microchromosome_combine",
+    "pretext_to_asm_recurate",
+    "pretext_to_asm_recurate_hap2",
+    "blast_contaminants",
+    "rename_and_orient_hap2",
 ]
 
-# BUSCO scratch inside a kept busco run dir; the short_summary files and
-# run_*/full_table.tsv stay.
-_BUSCO_SCRATCH_GLOBS = [
-    "busco_downloads",
-    "logs",
-    "run_*/hmmer_output",
-    "run_*/miniprot_output",
-    "run_*/busco_sequences",
-    "run_*/.bbtools_output",
+# BUSCO scratch inside a kept busco run dir (run_* directly in it, or under
+# busco_out/); the short_summary files and run_*/full_table.tsv stay.
+_BUSCO_SCRATCH_GLOBS = ["busco_downloads", "logs"] + [
+    f"{prefix}run_*/{scratch}"
+    for prefix in ("", "*/")
+    for scratch in ("hmmer_output", "miniprot_output", "busco_sequences", ".bbtools_output")
 ]
 
 # Files in workdir root to delete.
@@ -79,17 +83,22 @@ def _fmt_size(num_bytes: int | None) -> str:
 
 
 def _latest_run_dir(tracker: RunTracker, step: str, step_dir: Path) -> Path | None:
-    """Return the run_dir to keep: tracker's latest, or filesystem alphabetical last."""
-    tracked = tracker.latest_run_dir(step)
+    """Return the run_dir to keep: tracker's latest success, or the last settled dir on disk."""
+    tracked = tracker.latest_run_dir(step, include_started=False)
     if tracked and tracked.exists():
         return tracked
-    subdirs = sorted(d for d in step_dir.iterdir() if d.is_dir()) if step_dir.is_dir() else []
+    statuses = tracker.run_dir_statuses(step)
+    subdirs = sorted(
+        d
+        for d in step_dir.iterdir()
+        if d.is_dir() and statuses.get(d.name) not in ("untracked", "started")
+    )
     return subdirs[-1] if subdirs else None
 
 
 def _is_fastk_index_file(name: str) -> bool:
-    """True for FastK per-thread index files (``*.ktab.N`` / ``*.post.N``)."""
-    return ".ktab." in name or ".post." in name
+    """True for FastK per-thread index files (``*.ktab.N`` / ``*.post.N``) and FastGA db files."""
+    return ".ktab." in name or ".post." in name or name.endswith((".bps", ".gix", ".1gdb"))
 
 
 def _is_within(path: Path, ancestors: set[Path]) -> bool:
@@ -132,7 +141,7 @@ def plan_cleanup(workdir: Path, tol_id: str, tracker: RunTracker) -> list[Cleanu
             else:
                 actions.append(("delete", subdir))
 
-    # 1b. FastK index files inside any kept run dir (any step, not just two)
+    # 1b. FastK / FastGA index files inside any kept run dir (any step)
     for kept_dir in kept_dirs.values():
         if not kept_dir.is_dir():
             continue
@@ -161,7 +170,17 @@ def plan_cleanup(workdir: Path, tol_id: str, tracker: RunTracker) -> list[Cleanu
             if f.is_file() and f.stat().st_size > 0:
                 actions.append(("gzip", f))
 
-    # 1e. busco kept dirs: delete BUSCO's per-gene scratch (thousands of files)
+    # 1e. fastga kept dir: delete untracked intermediates (DotPrep output stays), gzip the PAF
+    fastga_scratch = ("_add_NM.paf", "_add_NM.delta", ".1aln")
+    fastga_kept_dir = kept_dirs.get("fastga")
+    if fastga_kept_dir and fastga_kept_dir.is_dir():
+        for f in sorted(fastga_kept_dir.iterdir()):
+            if f.name in ("tmp", "tmp2") or f.name.endswith(fastga_scratch):
+                actions.append(("delete", f))
+            elif f.is_file() and f.name.endswith("FastGA.paf") and f.stat().st_size > 0:
+                actions.append(("gzip", f))
+
+    # 1f. busco kept dirs: delete BUSCO's per-gene scratch (thousands of files)
     for step in ("busco_curated", "busco_synteny"):
         busco_kept_dir = kept_dirs.get(step)
         if busco_kept_dir and busco_kept_dir.is_dir():
@@ -272,7 +291,10 @@ def run_cleanup(dry_run: bool = True, include_cleaned: bool = False) -> None:
     removed = 0
     gzip_submitted = 0
     errors = 0
-    gzip_dirs_seen: set[Path] = set()
+    gzip_by_dir: dict[Path, list[Path]] = {}
+    for _, kind, path in all_targets:
+        if kind == "gzip":
+            gzip_by_dir.setdefault(path.parent, []).append(path)
     ticket_error_counts: dict[str, int] = dict.fromkeys(processed_ticket_ids, 0)
 
     for ticket_id, kind, path in all_targets:
@@ -299,10 +321,11 @@ def run_cleanup(dry_run: bool = True, include_cleaned: bool = False) -> None:
                 ticket_error_counts[ticket_id] += 1
         elif kind == "gzip":
             parent = path.parent
-            if parent in gzip_dirs_seen:
+            files = gzip_by_dir.pop(parent, None)
+            if files is None:
                 continue
-            gzip_dirs_seen.add(parent)
-            inner_cmd = f"cd {parent} && pigz -p 8 *.fa"
+            names = " ".join(shlex.quote(f.name) for f in files)
+            inner_cmd = f"cd {shlex.quote(str(parent))} && pigz -p 8 {names}"
             bsub_opts = build_bsub_opts(
                 memory_mb=4000,
                 cores=8,
@@ -361,27 +384,33 @@ def cleanup_cmd(ctx, yes, include_cleaned):
     For each workdir of tickets already marked as done:
 
     - Deletes older run dirs for every step in _STEPS_KEEP_LATEST (pretext_to_asm,
-      hic_remapping, hic_remapping_hap{N}, rename_and_orient, fastga, find_reference,
-      qv, busco_curated, busco_synteny), keeping only the latest canonical run
-      per step — this already covers removing non-canonical pretext_to_asm run
-      dirs, no separate mechanism needed.
+      hic_remapping, hic_remapping_hap{N}, rename_and_orient[_hap2], fastga,
+      find_reference, qv, busco_curated, busco_synteny, microchromosome_second_shot,
+      microchromosome_combine, pretext_to_asm_recurate[_hap2], blast_contaminants),
+      keeping only the latest successful run per step (else the last run dir on
+      disk that is not untracked or still started) — the dir canonical
+      resolution reads.
     - Deletes Nextflow scratch (work/, .nextflow/, .nextflow.log*), both inside
       kept run dirs and anywhere else under the workdir.
     - Deletes original.fa from the workdir root.
-    - Deletes FastK .ktab/.post per-thread index files found inside any kept
-      run dir.
+    - Deletes FastK .ktab/.post per-thread index files and FastGA .bps/.gix/.1gdb
+      db files found inside any kept run dir.
     - In find_reference's kept run dir: truncates the used *_reheader.fna to
       0 bytes (filename kept, so which reference was used stays visible)
-      instead of deleting it, and deletes the raw downloaded reference plus
-      its .1gdb/.bps/.gix index files.
+      instead of deleting it, and deletes the raw downloaded reference.
     - In busco_curated / busco_synteny kept run dirs: deletes busco_downloads/,
       BUSCO's logs/ and the per-gene run_*/ subdirs (hmmer_output,
-      miniprot_output, busco_sequences), keeping the short summaries and
-      full_table.tsv.
-    - In pretext_to_asm's kept run dir: gzips non-empty curated .fa files
-      in place via a fire-and-forget bsub pigz job (one job per run dir).
+      miniprot_output, busco_sequences), also under busco_out/, keeping the
+      short summaries and full_table.tsv.
+    - In fastga's kept run dir: deletes *_add_NM.paf, *_add_NM.delta, *.1aln, tmp/ and
+      tmp2/; DotPrep's .coords/.coords.idx/uniqueAnchorFiltered .delta.gz stay.
+    - Gzips in place, via one fire-and-forget bsub pigz job per run dir, the
+      non-empty curated .fa files in pretext_to_asm's kept run dir and the
+      *FastGA.paf in fastga's (gunzip it before re-running fastga-stats on a
+      reopened ticket).
 
-    Skips done tickets already marked cleaned_up from a prior successful run;
+    Skips done tickets already marked cleaned_up from a prior successful run
+    (reopening a ticket clears the mark);
     pass --include-cleaned to rescan them too.
 
     Runs as dry run by default — pass --yes to execute.

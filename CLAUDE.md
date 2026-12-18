@@ -478,7 +478,8 @@ the registry from compute nodes again, that needs a lock (`TODO/done/63_registry
   a *finished* run competes: `_step_output` asks for
   `latest_run_dir(step, include_started=False)`, because a `started` run is a bsub job that may still
   be writing the file (report 06 T3); the default `include_started=True` stays for callers that need
-  to see in-flight runs (resubmit guards, `untrack`, `cleanup`). See
+  to see in-flight runs (resubmit guards, `untrack`); `cleanup` keeps the same finished run
+  `_step_output` reads. See
   `docs/recuration-canonical-priority.md` for the full curator-facing decision path and a flowchart — read
   it before touching any of these four functions or the recurate step. `grit status -t`'s step-history
   table surfaces this per row via a "Canonical" column showing per-type codes (`fa`/`hap`/`chr`/`map`), with a

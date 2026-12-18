@@ -30,6 +30,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `grit cleanup` frees what it used to leave on done tickets: FastGA db files (`.bps`/`.gix`/`.1gdb`) in kept run dirs; fastga's `*_add_NM.paf`/`*_add_NM.delta`, `*.1aln`, `tmp/` and `tmp2/` (DotPrep's `.coords`/`.coords.idx`/`uniqueAnchorFiltered*.delta.gz` stay for Dot; its `*FastGA.paf` is gzipped — `gunzip` it before re-running fastga-stats on a reopened ticket); older run dirs of `microchromosome_second_shot`, `microchromosome_combine`, `pretext_to_asm_recurate[_hap2]`, `blast_contaminants` and `rename_and_orient_hap2`; and BUSCO scratch under `busco_out/run_*/`. The kept run dir is now the latest successful one (else the last dir on disk that is not `untracked` or `started`), so a later failed or untracked run is never kept over it. Each gzip job compresses exactly the planned files of its dir. `grit reopen` now clears `cleaned_up`, so a re-done ticket is cleaned again. Run `grit cleanup --include-cleaned` once to catch already-cleaned tickets. See `TODO/done/70_cleanup_gaps.md`.
 - **B chromosomes are no longer counted as autosomes**: the Curation Results panel (`grit status`, end of finalize-qc) shows them on their own line, `B chromosomes: B1B2B3`, the format the Jira form takes. RC-5574 had read 22 autosomes for 18 plus B1–B4.
 - A `hap3` pretext-to-asm file could pass the "no haplotype token" filters and be picked up as hap1's (or a single-hap ticket's) FASTA, chromosome list or AGP.
 

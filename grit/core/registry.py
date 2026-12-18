@@ -171,6 +171,8 @@ class RegistryManager:
                 t["status"] = status
                 if status == "done":
                     self._stamp_done(t)
+                else:
+                    t.pop("cleaned_up", None)
                 self._save(tickets)
                 log.debug("Registry: %s → %s", ticket_id, status)
                 return
