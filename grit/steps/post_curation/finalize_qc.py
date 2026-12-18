@@ -11,6 +11,7 @@ import rich_click as click
 
 from grit.core.base_command import GritCommand
 from grit.core.context import CurationContext
+from grit.steps.post_curation.hic_remapping import _fasta_newer
 from grit.utils.helpers import (
     _HAP_TOKEN,
     _run,
@@ -122,6 +123,14 @@ def _copy_map(
             return
         log.warning("%s Copy manually after HiC remapping completes.", exc)
         return
+    if not ctx.print_only and _fasta_newer(ctx, hap_prefix, src):
+        log.warning(
+            "%s Hi-C map %s is older than its canonical FASTA %s — publishing it anyway; "
+            "rerun hic-remapping if the assembly changed.",
+            hap_prefix,
+            src,
+            find_canonical_fa(ctx, hap_prefix),
+        )
     _run(f"cp {src} {nfs_dest / dest_name}", ctx.print_only)
 
 

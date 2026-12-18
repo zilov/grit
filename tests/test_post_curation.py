@@ -2871,3 +2871,25 @@ def test_pp_counts_chr_lists_over_all_haplotypes(
             post_processing._refuse_chr_lists_against_jira(mock_ctx)
     else:
         post_processing._refuse_chr_lists_against_jira(mock_ctx)
+
+
+def test_copy_map_warns_when_map_predates_fasta(mock_ctx, tmp_path, caplog):
+    """A Hi-C map older than its canonical FASTA is still copied, with a warning naming both."""
+    import os
+
+    from grit.steps.post_curation.finalize_qc import _copy_map
+
+    pretext, fasta = tmp_path / "old_normal.pretext", tmp_path / "new.fa"
+    pretext.write_text("")
+    fasta.write_text("")
+    os.utime(pretext, (1, 1))
+    with (
+        patch("grit.steps.post_curation.finalize_qc.find_canonical_map", return_value=pretext),
+        patch("grit.steps.post_curation.finalize_qc.find_canonical_fa", return_value=fasta),
+        patch("grit.steps.post_curation.hic_remapping.find_canonical_fa", return_value=fasta),
+        patch("grit.steps.post_curation.finalize_qc._run") as mock_run,
+    ):
+        _copy_map(mock_ctx, "hic_remapping", "hap1", tmp_path, None)
+
+    assert mock_run.called
+    assert str(pretext) in caplog.text and str(fasta) in caplog.text
