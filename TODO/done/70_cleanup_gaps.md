@@ -52,7 +52,7 @@ All in `grit/core/cleanup.py` plus one line in `registry.py`.
    `pretext_to_asm_recurate_hap2`, `blast_contaminants`,
    `rename_and_orient_hap2`. Each runs once for all haplotypes (or has its own
    `_hap2` step), so keep-latest never drops a haplotype.
-5. fastga kept dir: delete the untracked intermediates `*_add_NM.*`,
+5. fastga kept dir: delete the untracked intermediates `*_add_NM.paf`, `*_add_NM.delta`,
    `*.1aln`, `tmp`, `tmp2`; plan `("gzip", paf)` for `*FastGA.paf` (fastga's
    tracked `paf` output, fastga-stats' input — keep it, compressed). The
    gzip branch in `run_cleanup` today runs `pigz *.fa` per parent dir; change

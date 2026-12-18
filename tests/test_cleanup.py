@@ -438,7 +438,9 @@ def test_fastga_kept_dir_drops_intermediates_and_gzips_paf(tmp_path):
         paf.name,
         "tolId1_vs_ref_FastGA_add_NM.paf",
         "tolId1_vs_ref_FastGA_add_NM.delta",
+        "tolId1_vs_ref_FastGA_add_NM.coords",
         "tolId1_vs_ref_FastGA_add_NM.coords.idx",
+        "tolId1_vs_ref_FastGA_add_NM.uniqueAnchorFiltered_l10000.delta.gz",
         "tolId1_vs_ref.1aln",
         "tolId1.idx",
         "tolId1_vs_ref_FastGA.alignments_overview.pdf",
@@ -452,7 +454,6 @@ def test_fastga_kept_dir_drops_intermediates_and_gzips_paf(tmp_path):
         "tmp",
         "tmp2",
         "tolId1_vs_ref.1aln",
-        "tolId1_vs_ref_FastGA_add_NM.coords.idx",
         "tolId1_vs_ref_FastGA_add_NM.delta",
         "tolId1_vs_ref_FastGA_add_NM.paf",
     ]

@@ -170,11 +170,12 @@ def plan_cleanup(workdir: Path, tol_id: str, tracker: RunTracker) -> list[Cleanu
             if f.is_file() and f.stat().st_size > 0:
                 actions.append(("gzip", f))
 
-    # 1e. fastga kept dir: delete untracked intermediates, gzip the tracked PAF
+    # 1e. fastga kept dir: delete untracked intermediates (DotPrep output stays), gzip the PAF
+    fastga_scratch = ("_add_NM.paf", "_add_NM.delta", ".1aln")
     fastga_kept_dir = kept_dirs.get("fastga")
     if fastga_kept_dir and fastga_kept_dir.is_dir():
         for f in sorted(fastga_kept_dir.iterdir()):
-            if f.name in ("tmp", "tmp2") or "_add_NM." in f.name or f.name.endswith(".1aln"):
+            if f.name in ("tmp", "tmp2") or f.name.endswith(fastga_scratch):
                 actions.append(("delete", f))
             elif f.is_file() and f.name.endswith("FastGA.paf") and f.stat().st_size > 0:
                 actions.append(("gzip", f))
@@ -401,7 +402,8 @@ def cleanup_cmd(ctx, yes, include_cleaned):
       BUSCO's logs/ and the per-gene run_*/ subdirs (hmmer_output,
       miniprot_output, busco_sequences), also under busco_out/, keeping the
       short summaries and full_table.tsv.
-    - In fastga's kept run dir: deletes *_add_NM.*, *.1aln, tmp/ and tmp2/.
+    - In fastga's kept run dir: deletes *_add_NM.paf, *_add_NM.delta, *.1aln, tmp/ and
+      tmp2/; DotPrep's .coords/.coords.idx/uniqueAnchorFiltered .delta.gz stay.
     - Gzips in place, via one fire-and-forget bsub pigz job per run dir, the
       non-empty curated .fa files in pretext_to_asm's kept run dir and the
       *FastGA.paf in fastga's (gunzip it before re-running fastga-stats on a
