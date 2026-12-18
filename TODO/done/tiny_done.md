@@ -261,3 +261,58 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   ships `grit/scripts/kmer_completeness.sh`, run in `workdir/qv/<ts>/` with its output in
   `kmer_completeness.log`; results are copied to `curated/merquryk/` on success. `finalize-qc`
   tees the console (logs included, via `tee_console()`) into `finalize_qc.log` in its run dir.
+
+- [x] **Usage examples use a broken ticket** — README/CLAUDE.md show
+  `grit setup -t RC-1234`; a postdoc ran it literally and setup fails
+  (`ihPseVibu3...haplotigs.decontaminated.fa.gz has unexpected header
+  '>hap_tig00000005_1_1'` — upstream decontamination never renamed contigs).
+  Replace the example ticket with RC-2345, which sets up cleanly.
+
+- [x] **fastga draws an alignment overview PDF** — like `rename-and-orient
+  --plot-alignments`, write `<prefix>_FastGA.alignments_overview.pdf` next to
+  `*_FastGA.paf`. Blocked on a `--plot-only` mode in rename-and-orient (no
+  `--fasta`, no renamed FASTA written); then the fastga bsub job calls
+  `rename-and-orient --plot-only --paf ...` (via `shutil.which`, like
+  `rename_and_orient.py`) after the FastGA script, with a lower `--min-coverage`
+  (e.g. 0.1) so weakly matched chromosomes still show, and bumps the
+  `rename-and-orient[plots]` pin. A plot failure must not fail the job. Track
+  the PDF in `_OUTPUT_SPECS` (scp tip) and add a dry-run placeholder.
+- [x] **`setup --workdir` must be on lustre** — run history is moving to an
+  append-only `<workdir>/.grit/runs.jsonl` appended by bsub epilogues from
+  several hosts; O_APPEND is atomic across lustre clients but loses records on
+  NFS. `_check_workdir_override` refuses a path whose longest `/proc/mounts`
+  prefix is not lustre (skipped under `--dry-run`).
+
+- [x] **B chromosomes on their own line** — the "Curation Results" panel
+  (`print_curation_results()` in `grit/utils/output.py`, shown by `grit status`
+  and at the end of finalize-qc) should print B chromosomes as a separate line,
+  `B chromosomes: B1B2B3` (IDs concatenated, no separator) — the format the Jira
+  form takes, for the future Jira integration. Today `parse_chromosome_list()`
+  (`grit/utils/result_parsers.py`) has no B case: a `B1` chrom ID matches no
+  `[XYZW]` and is counted as an autosome. Split them out (chrom ID `^B\d+$`,
+  case-insensitive), keep them out of the autosome count, and add a
+  `CurationResults.b_chromosomes` field; omit the line when there are none.
+- [x] **`grit init` repeats the completion prompt** — once `~/.bashrc` has the
+  grit completion line, `init` skips the question and the "Already in
+  ~/.bashrc." message (`init.completion_enabled()`).
+- [x] **Tab completes paths** — `find-reference --local`, `fastga`/`busco-synteny
+  --reference` and `blast-target --headers` were plain text options, so bash
+  completion offered nothing; they are `click.Path()` now.
+
+- [x] **finalize-qc publishes a stale Hi-C map silently** — RC-4924 published to NFS a hap1 map
+  built from an older assembly while a newer canonical FASTA existed. Fixed: `_copy_map` logs a
+  warning naming both files when the map predates the FASTA (reusing `hic_remapping._fasta_newer`),
+  and still copies; skipped under `--print-only` and for an explicit map override.
+
+- [x] **Recuration for hap2** — `pretext-to-asm-recurate --hap2` /
+  `post-curation-recurate --hap2` were recorded as not ready for real use. Traced
+  end to end against the names pretext-to-asm really writes for a hap2 map
+  (`{tol_id}.hap2.1.primary.curated.fa` / `.chromosome.list.csv`, unprefixed
+  `{tol_id}.1.haplotigs.fa`): it picks hap2's own AGP (`recurate/{tol_id}*hap2*.agp*`)
+  and canonical FASTA, tracks under `pretext_to_asm_recurate_hap2`, merges hap2's
+  own haplotigs, its outputs become canonical for hap2 only, and hic-remapping
+  (`--hap 2`) and finalize-qc use them. The one bug: on a single-hap ticket
+  `--hap2` was not refused — `--dry-run` recorded a fake `alternate` run as success
+  and the real path crashed in `find_canonical_fa`; it now raises `UsageError` via
+  `refuse_hap2_on_single_hap()` first. Tutorial 4 recurates hap2 again and the
+  status recuration tip mentions `--hap2`.

@@ -13,6 +13,7 @@ import rich_click as click
 import yaml
 from rich.logging import RichHandler
 
+from grit.core.base_command import USER_OPTION_HELP
 from grit.core.context import CurationContext
 from grit.core.registry import complete_ticket
 from grit.utils.output import console
@@ -45,6 +46,7 @@ class GlobalState:
         logging_level: str = "INFO",
         untracked: bool = False,
         bsub_ram: int | None = None,
+        user: str | None = None,
     ):
         self.verbose = verbose
         self.config_path = config_path or Path.home() / ".grit" / "grit_curation_config.yaml"
@@ -55,6 +57,7 @@ class GlobalState:
         self.logging_level = logging_level
         self.untracked = untracked
         self.bsub_ram = bsub_ram
+        self.user = user
 
 
 @click.group()
@@ -117,7 +120,34 @@ def load_yaml_override(state: GlobalState) -> dict | None:
         return yaml.safe_load(f)
 
 
-def build_context(state: GlobalState, *, refresh_jira: bool = False) -> CurationContext:
+def _interactive() -> bool:
+    return sys.stdin.isatty()
+
+
+def owner_check(state: GlobalState, ticket: str):
+    """Callback for from_ticket(detect_owner=): accept a detected owner, asking first on a write."""
+
+    def accept(owner: str) -> None:
+        if state.print_only:
+            log.warning("%s is %s's ticket; using their workdir", ticket, owner)
+            return
+        if not _interactive():
+            raise click.UsageError(f"{ticket} is {owner}'s ticket; add -U {owner} to write to it.")
+        if not click.confirm(f"{ticket} is {owner}'s ticket. Write to their history?"):
+            raise click.UsageError(f"Not writing to {owner}'s {ticket}.")
+        state.user = owner
+        os.umask(0o002)  # same as -U: their cleanup rewrites our files
+
+    return accept
+
+
+def build_context(
+    state: GlobalState,
+    *,
+    refresh_jira: bool = False,
+    workdir: Path | None = None,
+    detect_owner: bool = True,
+) -> CurationContext:
     user_config = load_user_config(Path(state.config_path))
     yaml_override = load_yaml_override(state)
     return CurationContext.from_ticket(
@@ -129,6 +159,9 @@ def build_context(state: GlobalState, *, refresh_jira: bool = False) -> Curation
         untracked=getattr(state, "untracked", False),
         bsub_ram=getattr(state, "bsub_ram", None),
         refresh_jira=refresh_jira,
+        workdir_override=workdir,
+        owner=getattr(state, "user", None),
+        detect_owner=owner_check(state, state.ticket) if detect_owner else None,
     )
 
 
@@ -171,6 +204,8 @@ from grit.steps.pre_curation.microchromosome_second_shot import (  # noqa: E402
 from grit.steps.pre_curation.setup import setup_cmd  # noqa: E402
 from grit.steps.pre_curation.sex_matcher import sex_matcher_cmd  # noqa: E402
 
+_USER_OPTION = click.option("--user", "-U", default=None, metavar="USERNAME", help=USER_OPTION_HELP)
+
 
 @cli.command("init")
 def init_cmd():
@@ -182,13 +217,20 @@ def init_cmd():
     username = getpass.getuser()
     if init.write_default_config(username, init.DEFAULT_CONFIG_PATH):
         click.echo(f"Wrote {init.DEFAULT_CONFIG_PATH} (username={username}).")
-        click.echo("Review it, then you're ready to run: grit setup -t RC-1234")
+        click.echo("Review it, then you're ready to run: grit setup -t RC-2345")
     else:
         click.echo(f"Config already exists at {init.DEFAULT_CONFIG_PATH} — leaving it untouched.")
 
+    from grit.core import migrate_v070
+    from grit.core.registry import RegistryManager
+
+    migrate_v070.migrate(RegistryManager())
+
+    if init.completion_enabled():
+        return
     if click.confirm("Enable Tab completion for grit in ~/.bashrc?", default=True):
-        added = init.enable_completion()
-        click.echo("Added to ~/.bashrc; open a new shell." if added else "Already in ~/.bashrc.")
+        init.enable_completion()
+        click.echo("Added to ~/.bashrc; open a new shell.")
     else:
         click.echo(f"To enable it later, add to ~/.bashrc:\n{init.COMPLETION_SNIPPET}")
 
@@ -201,13 +243,28 @@ def init_cmd():
     shell_complete=complete_ticket,
     help="Ticket ID or ToL ID for per-ticket step history.",
 )
+@_USER_OPTION
 @click.pass_context
-def status_cmd(ctx, ticket):
+def status_cmd(ctx, ticket, user):
     """Show status of active curation tickets, or step history for a specific ticket."""
     from grit.core.registry import RegistryManager
     from grit.core.status import show_global_status, show_ticket_history
 
     registry = RegistryManager.for_run(getattr(ctx.obj, "dry_run", False))
+    if user:
+        # read-only: no registry, no bjobs sweep
+        if not ticket:
+            raise click.UsageError("--user needs --ticket; their ticket list is unreadable.")
+        if getattr(ctx.obj, "dry_run", False):  # show_ticket_history swallows ctx errors
+            raise click.UsageError("--user and --dry-run can't be combined.")
+        show_ticket_history(
+            registry,
+            ticket,
+            load_user_config(Path(ctx.obj.config_path)),
+            yaml_override=load_yaml_override(ctx.obj),
+            owner=user,
+        )
+        return
     if ticket:
         ticket = registry.resolve_ticket(ticket)
     registry.refresh_statuses()
@@ -253,8 +310,12 @@ def state_update_cmd(workdir, step, run_dir, status, job_id, untracked):
     tracker = RunTracker(workdir_path)
     outputs = None
     if status == "success":
-        ticket = RegistryManager().find_ticket_by_workdir(workdir_path)
-        tol_id = ticket.get("tol_id", "") if ticket else ""
+        # a colleague's workdir (`--user`) isn't in my registry; the start record knows
+        ticket = RegistryManager().find_ticket_by_workdir(workdir_path) or next(
+            (r for r in tracker.history(step) if r.get("run_dir") == run_dir and r.get("tol_id")),
+            {},
+        )
+        tol_id = ticket.get("tol_id", "")
         complete, found = (
             finished_run_outputs(
                 tracker,
@@ -326,14 +387,27 @@ cli.add_command(cleanup_cmd)
 cli.add_command(tutorial_cmd)
 
 
-def _resolve_tracker(ctx, ticket):
+def _resolve_tracker(ctx, ticket, user=None):
     """Return the RunTracker for *ticket*, honoring --dry-run's isolated registry."""
     from grit.core.registry import RegistryManager
     from grit.core.run_tracker import RunTracker
 
-    reg = RegistryManager.for_run(getattr(ctx.obj, "dry_run", False))
-    ticket = reg.resolve_ticket(ticket)
-    entry = reg.find_ticket(ticket)
+    dry_run = getattr(ctx.obj, "dry_run", False)
+    reg = RegistryManager.for_run(dry_run)
+    entry = None
+    if not user:
+        ticket = reg.resolve_ticket(ticket)
+        entry = reg.find_ticket(ticket)
+    if entry is None and not dry_run:
+        foreign = CurationContext.from_ticket(
+            ticket,
+            load_user_config(Path(ctx.obj.config_path)),
+            yaml_override=load_yaml_override(ctx.obj),
+            owner=user,
+            detect_owner=owner_check(ctx.obj, ticket),
+        )
+        if foreign.foreign:
+            return foreign.tracker
     if entry is None:
         click.echo(f"Ticket {ticket} not found in registry.", err=True)
         raise SystemExit(1)
@@ -341,11 +415,11 @@ def _resolve_tracker(ctx, ticket):
     return RunTracker(workdir, registry=reg)
 
 
-def _resolve_run(ctx, ticket: str, run: str):
+def _resolve_run(ctx, ticket: str, run: str, user: str | None = None):
     """Return (tracker, step, run_dir) for the run whose ID starts with *run*."""
     from grit.core.run_tracker import run_id
 
-    tracker = _resolve_tracker(ctx, ticket)
+    tracker = _resolve_tracker(ctx, ticket, user)
     runs = {(r["step"], r["run_dir"]) for r in tracker.history() if r.get("run_dir")}
     matches = sorted((s, rd) for s, rd in runs if run_id(rd).startswith(run))
     if len(matches) != 1:
@@ -371,13 +445,14 @@ _RUN_OPTION = click.option(
 @cli.command("untrack")
 @_TICKET_OPTION
 @_RUN_OPTION
+@_USER_OPTION
 @click.pass_context
-def untrack_cmd(ctx, ticket, run):
+def untrack_cmd(ctx, ticket, run, user):
     """Mark a run as non-canonical. Undo with `grit retrack`."""
     from grit.core.run_tracker import run_id
     from grit.utils.output import print_done
 
-    tracker, step, run_dir = _resolve_run(ctx, ticket, run)
+    tracker, step, run_dir = _resolve_run(ctx, ticket, run, user)
     tracker.untrack(step, run_dir)
     latest = tracker.latest_run_dir(step)
     hint = (
@@ -394,8 +469,9 @@ cli.add_command(untrack_cmd)
 @cli.command("retrack")
 @_TICKET_OPTION
 @_RUN_OPTION
+@_USER_OPTION
 @click.pass_context
-def retrack_cmd(ctx, ticket, run):
+def retrack_cmd(ctx, ticket, run, user):
     """Promote an untracked run back to canonical.
 
     Works whether the run was marked untracked after the fact (`grit untrack`)
@@ -404,7 +480,7 @@ def retrack_cmd(ctx, ticket, run):
     from grit.core.run_tracker import run_id
     from grit.utils.output import print_done
 
-    tracker, step, run_dir = _resolve_run(ctx, ticket, run)
+    tracker, step, run_dir = _resolve_run(ctx, ticket, run, user)
     own = [r for r in tracker.history(step) if r.get("run_dir") == str(run_dir)]
     if own[-1].get("status") != "untracked":
         raise click.UsageError(f"Run {run_id(run_dir)} ({step}) is not untracked.")
@@ -421,6 +497,59 @@ def retrack_cmd(ctx, ticket, run):
 
 
 cli.add_command(retrack_cmd)
+
+
+@cli.command("fork")
+@_TICKET_OPTION
+@click.option("--user", "-U", required=True, metavar="USERNAME", help="Whose ticket to copy.")
+@click.option(
+    "--workdir",
+    required=True,
+    type=click.Path(path_type=Path),
+    help="New folder for your copy; every later command on the ticket uses it.",
+)
+@click.pass_context
+def fork_cmd(ctx, ticket, user, workdir):
+    """Copy a colleague's ticket history into a workdir of yours, to debug on their data.
+
+    Their files are only read; your runs, and finalize-qc's curated copy, stay in WORKDIR.
+    """
+    from grit.core.registry import RegistryManager
+    from grit.core.run_tracker import RUNS_FILE, append_record, read_records
+    from grit.steps.pre_curation.setup import _check_workdir_override
+    from grit.utils.output import print_done
+
+    if getattr(ctx.obj, "dry_run", False):
+        raise click.UsageError("--dry-run is not supported for 'fork'.")
+    reg = RegistryManager()
+    if reg.find_ticket(ticket):
+        raise click.UsageError(f"{ticket} is already in your registry; it can't be forked over.")
+    workdir = _check_workdir_override(reg, ticket, workdir)
+    src = CurationContext.from_ticket(
+        ticket,
+        load_user_config(Path(ctx.obj.config_path)),
+        yaml_override=load_yaml_override(ctx.obj),
+        print_only=True,
+        owner=user,
+    )
+    records = read_records(src.workdir / ".grit" / RUNS_FILE)
+    (workdir / ".grit").mkdir(parents=True)
+    # finalize-qc's map destination, two levels like the NFS tree it stands in for
+    tol = src.tol_id
+    (workdir / "curated" / "pretext_maps" / f"{tol[0]}_fork" / f"{tol[1]}_fork").mkdir(parents=True)
+    for record in records:
+        append_record(workdir / ".grit" / RUNS_FILE, record)
+    reg.add_ticket(
+        ticket,
+        src.tol_id,
+        src.species,
+        workdir,
+        hap1_prefix=src.hap1_prefix,
+        hap2_prefix=src.hap2_prefix,
+        workdir_override=True,
+        forked_from=user,
+    )
+    print_done(f"Forked {user}'s {ticket}: {len(records)} records → {workdir}")
 
 
 @cli.command("done")

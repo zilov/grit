@@ -88,7 +88,9 @@ exists to prevent.
 - `CORR-01` (`registry.py:299-306`) — `_load()` maps any unreadable or malformed
   registry to `[]`; the next save wipes all tickets and all step history, with
   only a `log.warning`. *Verified directly.*
-- `CORR-02` (`registry.py:161-169,308-312`) — unlocked whole-file
+- `CORR-02` — **done** (TODO 68: step history moved to an append-only
+  `<workdir>/.grit/runs.jsonl`; the registry is written by interactive commands only).
+  Was: (`registry.py:161-169,308-312`) — unlocked whole-file
   read-modify-write through a shared fixed `grit_registry.tmp`. `_save` is
   atomic per write (`os.replace`) but the read-modify-write cycle is not, and
   the temp path is shared across concurrent writers. Two simultaneous epilogues

@@ -147,6 +147,7 @@ def run_busco_synteny(
 @click.option(
     "--reference",
     "-r",
+    type=click.Path(),
     default=None,
     help="Path to reference FASTA (overrides auto-search via find-reference).",
 )

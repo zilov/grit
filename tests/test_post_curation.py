@@ -14,6 +14,7 @@ from grit.steps.post_curation import (
     run_pretext_to_asm,
     run_qv,
 )
+from tests.conftest import seed_step
 
 # ---------------------------------------------------------------------------
 # collect_outputs
@@ -575,7 +576,7 @@ def test_run_hic_remapping_hap2_submits_two_commands(mock_find_fa, mock_run, moc
     mock_find_fa.side_effect = [hap1_fa, hap2_fa]
     mock_run.return_value = "Job <12345> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(mock_ctx, run_hap2=True)
+    run_hic_remapping(mock_ctx, haps=(1, 2))
 
     assert mock_run.call_count == 2
     cmds = [call[0][0] for call in mock_run.call_args_list]
@@ -599,7 +600,7 @@ def test_run_hic_remapping_hap2_exclusive_skips_hap1(mock_find_fa, mock_run, moc
     mock_find_fa.return_value = hap2_fa
     mock_run.return_value = "Job <12345> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(mock_ctx, run_hap1=False, run_hap2=True)
+    run_hic_remapping(mock_ctx, haps=(2,))
 
     assert mock_run.call_count == 1
     assert str(hap2_fa) in mock_run.call_args_list[0][0][0]
@@ -727,7 +728,7 @@ def _seed_hic_run(ctx, tmp_path, status, *, job_id=None, step="hic_remapping", m
     if maps:
         (maps_dir / f"{ctx.tol_id}.hap1_hr.pretext").write_text("")
         (maps_dir / f"{ctx.tol_id}.hap1_normal.pretext").write_text("")
-    ctx.tracker._registry.append_step(
+    seed_step(
         tmp_path,
         {
             "step": step,
@@ -802,7 +803,7 @@ def test_run_hic_remapping_hap2_untracked_epilogue(mock_find_fa, mock_run, mock_
     mock_find_fa.return_value = tmp_path / "sDipInt39.hap2.curated.fa"
     mock_run.return_value = "Job <1> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(ctx, run_hap1=False, run_hap2=True)
+    run_hic_remapping(ctx, haps=(2,))
 
     epilogue = shlex.split(mock_run.call_args[0][0])[2]
     run_dir = ctx.tracker.history("hic_remapping_hap2")[-1]["run_dir"]
@@ -888,9 +889,7 @@ def test_run_hic_remapping_after_untrack_skips_until_forced(
     older = _seed_hic_run(ctx, tmp_path, "success")
     newer = older.parent / "2026-09-24T11_00_00_hap1"
     older.rename(newer)
-    ctx.tracker._registry.append_step(
-        tmp_path, {**ctx.tracker.history("hic_remapping")[-1], "run_dir": str(newer)}
-    )
+    seed_step(tmp_path, {**ctx.tracker.history("hic_remapping")[-1], "run_dir": str(newer)})
     older = _seed_hic_run(ctx, tmp_path, "success")
     ctx.tracker.untrack("hic_remapping", newer)
     fa = tmp_path / "old.fa"
@@ -982,7 +981,7 @@ def test_run_hic_remapping_hap2_skips_hap1_with_up_to_date_map(
     mock_find_fa.return_value = fa
     mock_run.return_value = "Job <3> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(ctx, run_hap2=True)
+    run_hic_remapping(ctx, haps=(1, 2))
 
     assert _submitted_samples(mock_run) == ["sDipInt39.hap2"]
     assert len(ctx.tracker.history("hic_remapping")) == 1
@@ -1004,7 +1003,7 @@ def test_run_hic_remapping_hap2_reruns_hap1_with_stale_map(
     mock_find_fa.return_value = fa
     mock_run.return_value = "Job <3> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(ctx, run_hap2=True)
+    run_hic_remapping(ctx, haps=(1, 2))
 
     assert _submitted_samples(mock_run) == ["sDipInt39.hap1", "sDipInt39.hap2"]
 
@@ -1022,7 +1021,7 @@ def test_run_hic_remapping_hap2_does_not_resubmit_in_flight_hap1(
     mock_find_fa.return_value = fa
     mock_run.return_value = "Job <3> is submitted to queue <oversubscribed>."
 
-    run_hic_remapping(ctx, run_hap2=True)
+    run_hic_remapping(ctx, haps=(1, 2))
 
     assert _submitted_samples(mock_run) == ["sDipInt39.hap2"]
     history = ctx.tracker.history("hic_remapping")
@@ -1088,7 +1087,7 @@ def test_run_hic_remapping_print_only_passes_full_command(
 @patch("grit.utils.helpers._run")
 @patch("grit.steps.post_curation.hic_remapping.find_canonical_fa")
 def test_run_hic_remapping_dry_run_hap1_only(mock_find_fa, mock_run, mock_ctx, tmp_path):
-    """dry_run with default run_hap1=True/run_hap2=False must skip the nextflow submission
+    """dry_run with default haps=(1,) must skip the nextflow submission
     entirely and track a fake hap1 pretext map only."""
     from grit.core.registry import RegistryManager
     from grit.core.run_tracker import RunTracker
@@ -1125,7 +1124,7 @@ def test_run_hic_remapping_dry_run_hap2(mock_find_fa, mock_run, mock_ctx, tmp_pa
     registry.add_ticket(mock_ctx.ticket_id, mock_ctx.tol_id, mock_ctx.species, mock_ctx.workdir)
     mock_ctx.tracker = RunTracker(tmp_path, registry=registry)
 
-    run_hic_remapping(mock_ctx, run_hap2=True)
+    run_hic_remapping(mock_ctx, haps=(1, 2))
 
     mock_run.assert_not_called()
     mock_find_fa.assert_not_called()
@@ -1144,7 +1143,7 @@ def test_run_hic_remapping_dry_run_hap2(mock_find_fa, mock_run, mock_ctx, tmp_pa
 def test_run_hic_remapping_dry_run_hap2_exclusive_skips_hap1(
     mock_find_fa, mock_run, mock_ctx, tmp_path
 ):
-    """dry_run with run_hap1=False, run_hap2=True must fake hap2 only."""
+    """dry_run with haps=(2,) must fake hap2 only."""
     from grit.core.registry import RegistryManager
     from grit.core.run_tracker import RunTracker
 
@@ -1154,7 +1153,7 @@ def test_run_hic_remapping_dry_run_hap2_exclusive_skips_hap1(
     registry.add_ticket(mock_ctx.ticket_id, mock_ctx.tol_id, mock_ctx.species, mock_ctx.workdir)
     mock_ctx.tracker = RunTracker(tmp_path, registry=registry)
 
-    run_hic_remapping(mock_ctx, run_hap1=False, run_hap2=True)
+    run_hic_remapping(mock_ctx, haps=(2,))
 
     mock_run.assert_not_called()
     mock_find_fa.assert_not_called()
@@ -1347,7 +1346,7 @@ def test_finalize_for_qc_hap2_scaffold_level_gets_empty_chr_list(
     mock_ctx,
     tmp_path,
 ):
-    """No hap2 map (or --hap2-level scaffold) → hap2 chr list emptied, so pp publishes scaffold."""
+    """No hap2 map (or --hap-level 2=scaffold) → hap2 chr list emptied, so pp publishes scaffold."""
     mock_ctx.workdir = tmp_path
     mock_ctx.tol_id = "sDipInt39"
     mock_ctx.release_version = 1
@@ -1362,7 +1361,11 @@ def test_finalize_for_qc_hap2_scaffold_level_gets_empty_chr_list(
     mock_glob.side_effect = [[f"{mock_ctx.tol_id}.hap1.1.curated.fa"], [], [], []]
     mock_run.return_value = ""
 
-    finalize_for_qc(mock_ctx, hap1_map=Path("/hic/hap1_normal.pretext"), hap2_level=hap2_level)
+    finalize_for_qc(
+        mock_ctx,
+        hap1_map=Path("/hic/hap1_normal.pretext"),
+        hap_level={2: hap2_level} if hap2_level else None,
+    )
 
     calls = [str(c) for c in mock_run.call_args_list]
     hap2_chromosome = hap2_level == "chromosome"
@@ -1380,15 +1383,17 @@ def test_hap2_level_prompt_needs_explicit_yes(mapped, mock_ctx, monkeypatch):
     from grit.steps.post_curation import finalize_qc
 
     monkeypatch.setattr(finalize_qc.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(finalize_qc, "_hap2_has_map", lambda ctx: mapped)
+    monkeypatch.setattr(finalize_qc, "_hap_has_map", lambda ctx, n: mapped)
     mock_ctx.print_only = mock_ctx.dry_run = False
+    haps = ["hap1", "hap2"]
 
     monkeypatch.setattr(finalize_qc.click, "confirm", lambda msg: True)
-    assert finalize_qc._hap2_chromosome_level(mock_ctx, None, None) is mapped
+    expected = {"hap1", "hap2"} if mapped else {"hap1"}
+    assert finalize_qc._chromosome_haps(mock_ctx, haps, {}, None) == expected
 
     monkeypatch.setattr(finalize_qc.click, "confirm", lambda msg: False)
     with pytest.raises(click.UsageError):
-        finalize_qc._hap2_chromosome_level(mock_ctx, None, None)
+        finalize_qc._chromosome_haps(mock_ctx, haps, {}, None)
 
 
 @patch("grit.steps.post_curation.qv.run_qv")
@@ -2116,7 +2121,7 @@ def test_cli_haplotig_files_dry_run_chains_after_pretext_to_asm_dry_run(tmp_path
         (1, "SUPER_1,1,yes\n", "truncate -s 0"),
         (1, "", None),
         (2, "SUPER_1,1,yes\n", None),
-        (2, "", "--hap2-level chromosome"),
+        (2, "", "--hap-level N=chromosome"),
     ],
 )
 def test_pp_refuses_hap2_chr_list_disagreeing_with_jira(
@@ -2125,21 +2130,18 @@ def test_pp_refuses_hap2_chr_list_disagreeing_with_jira(
     """Jira count disagreeing with hap2's list (1 + non-empty, 2 + empty) → refuse with the fix."""
     import click
 
-    from grit.steps.post_curation.post_processing import _refuse_hap2_chr_list_against_jira
+    from grit.steps.post_curation.post_processing import _refuse_chr_lists_against_jira
 
     mock_ctx.assembly_curated_dir = tmp_path
     mock_ctx.chromosome_list_files = jira_count
-    hap2 = tmp_path / (
-        f"{mock_ctx.tol_id}.{mock_ctx.hap2_prefix}.{mock_ctx.release_version}"
-        ".primary.chromosome.list.csv"
-    )
-    hap2.write_text(hap2_content)
+    for hap, content in (("hap1", "SUPER_1,1,yes\n"), ("hap2", hap2_content)):
+        (tmp_path / f"{mock_ctx.tol_id}.{hap}.1.primary.chromosome.list.csv").write_text(content)
 
     if refused:
         with pytest.raises(click.UsageError, match=refused):
-            _refuse_hap2_chr_list_against_jira(mock_ctx)
+            _refuse_chr_lists_against_jira(mock_ctx)
     else:
-        _refuse_hap2_chr_list_against_jira(mock_ctx)
+        _refuse_chr_lists_against_jira(mock_ctx)
 
 
 @patch("grit.core.registry.RegistryManager.mark_done")
@@ -2555,7 +2557,7 @@ def test_hic_remapping_hap2_is_refused_on_a_single_hap_ticket(
     mock_ctx_primary.tracker = RunTracker(tmp_path, registry=reg)
 
     with pytest.raises(click.UsageError, match="single-haplotype"):
-        run_hic_remapping(mock_ctx_primary, run_hap1=False, run_hap2=True)
+        run_hic_remapping(mock_ctx_primary, haps=(2,))
 
     mock_run.assert_not_called()
     assert mock_ctx_primary.tracker.history() == []
@@ -2649,3 +2651,245 @@ def test_finalize_for_qc_without_lineage_skips_busco_and_succeeds(mock_ctx, tmp_
     assert ctx.tracker.history("busco_curated") == []
     assert ctx.tracker.history("finalize_qc")[-1]["status"] == "success"
     assert "Skipping busco-curated" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# hap3+ (polyploid): hic-remapping --hap N, finalize-qc levels, pp count
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "flags, haps",
+    [([], {1}), (["--hap", "3", "--hap", "4"], {3, 4}), (["--hap2", "--hap", "3"], {1, 2, 3})],
+)
+def test_cli_hic_remapping_hap_flags_union(flags, haps, mock_ctx):
+    """--hap N names exactly those haplotypes; --hap2 adds hap1 and hap2 to them."""
+    from grit.core.click_cli import cli
+
+    config = Path(__file__).parent / "fixtures" / "test_config.yaml"
+    with (
+        patch("grit.core.click_cli.build_context", return_value=mock_ctx),
+        patch("grit.steps.post_curation.hic_remapping.run_hic_remapping") as mock_hic,
+    ):
+        args = ["--config", str(config), "hic-remapping", "-t", mock_ctx.ticket_id, *flags]
+        result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert set(mock_hic.call_args.kwargs["haps"]) == haps
+
+
+@patch("grit.utils.helpers._run")
+@patch("grit.steps.post_curation.hic_remapping.find_canonical_fa")
+def test_run_hic_remapping_hap3_hap4_submit_only_those(mock_find_fa, mock_run, mock_ctx, tmp_path):
+    ctx = _hic_ctx_with_tracker(mock_ctx, tmp_path)
+    mock_find_fa.side_effect = lambda ctx, hap: tmp_path / f"sDipInt39.{hap}.1.curated.fa"
+    mock_run.return_value = "Job <7> is submitted to queue <oversubscribed>."
+
+    run_hic_remapping(ctx, haps=(3, 4))
+
+    assert _submitted_samples(mock_run) == ["sDipInt39.hap3", "sDipInt39.hap4"]
+    assert ctx.tracker.history("hic_remapping") == []
+    for n in (3, 4):
+        records = ctx.tracker.history(f"hic_remapping_hap{n}")
+        assert records[-1]["status"] == "started" and records[-1]["job_id"] == "7"
+        assert f"hic_remapping_hap{n}" in mock_run.call_args_list[n - 3][0][0]
+
+
+@patch("grit.utils.helpers._run")
+def test_run_hic_remapping_unknown_hap_raises_before_starting(mock_run, mock_ctx, tmp_path):
+    """--hap 5 on a ticket with no hap5 FASTA fails without a stranded started record."""
+    ctx = _hic_ctx_with_tracker(mock_ctx, tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        run_hic_remapping(ctx, haps=(5,))
+
+    mock_run.assert_not_called()
+    assert ctx.tracker.history("hic_remapping_hap5") == []
+
+
+def test_run_hic_remapping_dry_run_hap3(mock_ctx, tmp_path):
+    from grit.utils.helpers import find_canonical_map
+
+    ctx = _hic_ctx_with_tracker(mock_ctx, tmp_path)
+    ctx.dry_run = True
+
+    run_hic_remapping(ctx, haps=(3,))
+
+    normal = ctx.tracker.get_output("hic_remapping_hap3", "hap3_normal_pretext")
+    assert Path(normal).name == "sDipInt39.hap3_normal.pretext"
+    assert find_canonical_map(ctx, "hap3") == Path(normal)
+
+
+def _four_hap_finalize(mock_ctx, tmp_path, monkeypatch, mapped=(1,), **kwargs):
+    """Run finalize_for_qc on RC-4924's shape (hap1..hap4); return the _run commands."""
+    from grit.steps.post_curation import finalize_qc
+
+    mock_ctx.workdir = tmp_path
+    mock_ctx.tol_id = "daHomAlpi1"
+    mock_ctx.release_version = 1
+    mock_ctx.assembly_curated_dir = tmp_path / "curated"
+    mock_ctx.curated_pretext_maps_nfs = tmp_path / "nfs"
+    monkeypatch.setattr(finalize_qc.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(finalize_qc, "curated_haps", lambda ctx: ["hap1", "hap2", "hap3", "hap4"])
+    monkeypatch.setattr(finalize_qc, "_hap_has_map", lambda ctx, n: n in mapped)
+    monkeypatch.setattr(finalize_qc, "_raise_if_yaml_pta_mismatch", lambda ctx: None)
+    monkeypatch.setattr(finalize_qc, "_run_busco_if_missing", lambda ctx, lineage: None)
+    monkeypatch.setattr(finalize_qc, "find_canonical_fa", lambda ctx, h: tmp_path / f"{h}.fa")
+    monkeypatch.setattr(
+        finalize_qc, "find_canonical_chr_list", lambda ctx, h: tmp_path / f"{h}.csv"
+    )
+    monkeypatch.setattr(finalize_qc, "find_canonical_map", lambda ctx, h: tmp_path / f"{h}.pt")
+
+    def _no_haplotigs(ctx, hap):
+        raise FileNotFoundError(hap)
+
+    monkeypatch.setattr(finalize_qc, "find_canonical_haplotigs", _no_haplotigs)
+    with (
+        patch("grit.steps.post_curation.finalize_qc._run", return_value="") as mock_run,
+        patch("grit.steps.post_curation.qv.run_qv"),
+    ):
+        finalize_for_qc(mock_ctx, **kwargs)
+    return [c[0][0] for c in mock_run.call_args_list]
+
+
+def test_finalize_qc_four_haps_copies_all_and_publishes_hap1_at_chromosome_level(
+    mock_ctx, tmp_path, monkeypatch
+):
+    cmds = _four_hap_finalize(mock_ctx, tmp_path, monkeypatch)
+
+    curated = tmp_path / "curated"
+    for hap in ("hap1", "hap2", "hap3", "hap4"):
+        assert f"cp {tmp_path}/{hap}.fa {curated}/daHomAlpi1.{hap}.1.primary.curated.fa" in cmds
+        assert any(c.startswith("touch") and f".{hap}.1." in c and "haplotigs" in c for c in cmds)
+    assert any(c.startswith(f"cp {tmp_path}/hap1.csv") for c in cmds)
+    for hap in ("hap2", "hap3", "hap4"):
+        assert f"truncate -s 0 {curated}/daHomAlpi1.{hap}.1.primary.chromosome.list.csv" in cmds
+    maps = [c for c in cmds if ".pt " in c]
+    assert len(maps) == 1 and "daHomAlpi1.1.hap1.curated.pretext" in maps[0]
+
+
+@pytest.mark.parametrize(
+    "hap_level, chrom",
+    [
+        ({3: "chromosome"}, {"hap1", "hap3"}),
+        ({1: "scaffold"}, set()),
+        ({2: "chromosome"}, {"hap1", "hap2"}),
+    ],
+)
+def test_finalize_qc_hap_level_sets_each_haplotype(
+    hap_level, chrom, mock_ctx, tmp_path, monkeypatch
+):
+    cmds = _four_hap_finalize(mock_ctx, tmp_path, monkeypatch, hap_level=hap_level)
+
+    for hap in ("hap1", "hap2", "hap3", "hap4"):
+        copied = any(c.startswith(f"cp {tmp_path}/{hap}.csv") for c in cmds)
+        assert copied == (hap in chrom)
+
+
+def test_finalize_qc_scaffold_level_haplotype_keeps_its_map(mock_ctx, tmp_path, monkeypatch):
+    cmds = _four_hap_finalize(
+        mock_ctx, tmp_path, monkeypatch, mapped=(1, 3), hap_level={3: "scaffold"}
+    )
+
+    assert any("daHomAlpi1.1.hap3.curated.pretext" in c for c in cmds)
+    assert any(c.startswith("truncate -s 0") and ".hap3.1." in c for c in cmds)
+
+
+@pytest.mark.parametrize("mode", ["real", "print_only", "dry_run"])
+def test_finalize_qc_refuses_more_than_two_chromosome_level_haps(
+    mode, mock_ctx, tmp_path, monkeypatch
+):
+    """hap2 and hap3 both have maps → three candidates; grit never picks, in any mode."""
+    import click
+
+    if mode != "real":
+        setattr(mock_ctx, mode, True)
+    with pytest.raises(click.UsageError, match="--hap-level 3=scaffold"):
+        _four_hap_finalize(mock_ctx, tmp_path, monkeypatch, mapped=(1, 2, 3))
+    assert not (tmp_path / "curated").exists()
+
+
+def test_finalize_qc_three_candidates_resolved_by_hap_level(mock_ctx, tmp_path, monkeypatch):
+    cmds = _four_hap_finalize(
+        mock_ctx, tmp_path, monkeypatch, mapped=(1, 2, 3), hap_level={3: "scaffold"}
+    )
+    assert any(c.startswith(f"cp {tmp_path}/hap2.csv") for c in cmds)
+
+
+def test_finalize_qc_hap_level_leaving_three_chromosome_haps_raises(
+    mock_ctx, tmp_path, monkeypatch
+):
+    import click
+
+    with pytest.raises(click.UsageError, match="at most 2"):
+        _four_hap_finalize(
+            mock_ctx, tmp_path, monkeypatch, hap_level={2: "chromosome", 3: "chromosome"}
+        )
+
+
+def test_cli_finalize_qc_hap_level_and_hidden_hap2_level_alias(mock_ctx):
+    from grit.core.click_cli import cli
+
+    config = Path(__file__).parent / "fixtures" / "test_config.yaml"
+    base = ["--config", str(config), "finalize-qc", "-t", mock_ctx.ticket_id]
+    runner = CliRunner()
+    with (
+        patch("grit.core.click_cli.build_context", return_value=mock_ctx),
+        patch("grit.steps.post_curation.finalize_qc.finalize_for_qc") as mock_fqc,
+    ):
+        args = [*base, "--hap-level", "3=chromosome", "--hap2-level", "scaffold"]
+        result = runner.invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert mock_fqc.call_args.kwargs["hap_level"] == {2: "scaffold", 3: "chromosome"}
+        assert runner.invoke(cli, [*base, "--hap-level", "3=chromo"]).exit_code != 0
+        assert "--hap2-level" not in runner.invoke(cli, [*base, "--help"]).output
+
+
+@pytest.mark.parametrize(
+    "contents, jira, refused",
+    [
+        ({"hap1": "x", "hap2": "", "hap3": "", "hap4": ""}, 1, False),
+        ({"hap1": "x", "hap2": "", "hap3": "", "hap4": ""}, 2, True),
+        ({"hap1": "x", "hap2": "", "hap3": "x", "hap4": ""}, 2, False),
+        ({"hap1": "x", "hap2": "x", "hap3": "x", "hap4": ""}, 2, True),
+    ],
+)
+def test_pp_counts_chr_lists_over_all_haplotypes(
+    contents, jira, refused, mock_ctx, tmp_path, monkeypatch
+):
+    import click
+
+    from grit.steps.post_curation import post_processing
+
+    monkeypatch.setattr(post_processing, "curated_haps", lambda ctx: list(contents))
+    mock_ctx.assembly_curated_dir = tmp_path
+    mock_ctx.chromosome_list_files = jira
+    for hap, content in contents.items():
+        (tmp_path / f"{mock_ctx.tol_id}.{hap}.1.primary.chromosome.list.csv").write_text(content)
+
+    if refused:
+        with pytest.raises(click.UsageError, match="Chromosome list files"):
+            post_processing._refuse_chr_lists_against_jira(mock_ctx)
+    else:
+        post_processing._refuse_chr_lists_against_jira(mock_ctx)
+
+
+def test_copy_map_warns_when_map_predates_fasta(mock_ctx, tmp_path, caplog):
+    """A Hi-C map older than its canonical FASTA is still copied, with a warning naming both."""
+    import os
+
+    from grit.steps.post_curation.finalize_qc import _copy_map
+
+    pretext, fasta = tmp_path / "old_normal.pretext", tmp_path / "new.fa"
+    pretext.write_text("")
+    fasta.write_text("")
+    os.utime(pretext, (1, 1))
+    with (
+        patch("grit.steps.post_curation.finalize_qc.find_canonical_map", return_value=pretext),
+        patch("grit.steps.post_curation.finalize_qc.find_canonical_fa", return_value=fasta),
+        patch("grit.steps.post_curation.hic_remapping.find_canonical_fa", return_value=fasta),
+        patch("grit.steps.post_curation.finalize_qc._run") as mock_run,
+    ):
+        _copy_map(mock_ctx, "hic_remapping", "hap1", tmp_path, None)
+
+    assert mock_run.called
+    assert str(pretext) in caplog.text and str(fasta) in caplog.text

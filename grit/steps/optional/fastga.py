@@ -2,6 +2,7 @@
 
 import glob
 import logging
+import shutil
 from pathlib import Path
 
 import rich_click as click
@@ -40,6 +41,7 @@ _PAF_TOP_TARGETS_SCRIPT = _SCRIPTS_DIR / "paf_top_targets_by_coverage.py"
 _OUTPUT_SPECS: list[tuple[str, str, list[str]] | tuple[str, str, list[str], bool]] = [
     ("idx", "*.idx", [], True),
     ("paf", "*FastGA.paf", []),
+    ("plot", "*_FastGA.alignments_overview.pdf", []),
 ]
 
 # Outputs for the separate "fastga_stats" step (`grit fastga-stats`) — computed
@@ -122,6 +124,9 @@ def run_fastga(ctx: CurationContext, reference_path: str | None = None) -> None:
         outputs = {
             "idx": MULTI_OUTPUT_SEP.join(idx),
             "paf": _write_placeholder(run_dir / f"reference_vs_{ctx.tol_id}_FastGA.paf"),
+            "plot": _write_placeholder(
+                run_dir / f"reference_vs_{ctx.tol_id}_FastGA.alignments_overview.pdf"
+            ),
         }
         ctx.tracker.finish("fastga", run_dir, "success", outputs=outputs, untracked=ctx.untracked)
         print_done(f"[dry-run] FastGA → {outputs.get('paf', run_dir)}")
@@ -156,11 +161,16 @@ def run_fastga(ctx: CurationContext, reference_path: str | None = None) -> None:
         else ctx.workdir / "fastga" / "untracked"
     )
     fastga_script = _SCRIPTS_DIR / "FastGA_dot_dgenies_stats.sh"
+    rename_and_orient_cmd = shutil.which("rename-and-orient") or "rename-and-orient"
 
+    # The plot group always exits 0, so the job's exit status stays FastGA's.
     inner_cmd = (
         f"cd {run_dir} && "
         f"{module_cmd('GRIT')} && "
-        f"bash {fastga_script} {ref_reheader} {hap1_fa} {run_prefix} {run_dir}"
+        f"bash {fastga_script} {ref_reheader} {hap1_fa} {run_prefix} {run_dir} && "
+        f"{{ {rename_and_orient_cmd} --plot-only --paf {run_dir}/{run_prefix}_FastGA.paf "
+        f"--output-dir {run_dir} --output-prefix {run_prefix}_FastGA --min-coverage 0.1 "
+        f"|| echo 'WARNING: alignment overview plot failed' >&2; }}"
     )
     bsub_opts = build_bsub_opts(
         group="team135",
@@ -271,6 +281,7 @@ def run_fastga_stats(ctx: CurationContext) -> None:
 @click.option(
     "--reference",
     "-r",
+    type=click.Path(),
     default=None,
     help="Path to reference FASTA (overrides auto-search in workdir/reference/).",
 )

@@ -12,6 +12,8 @@ from grit.core.registry import (
     RegistryManager,
     dry_run_root,
 )
+from grit.core.run_tracker import RunTracker
+from tests.conftest import seed_step, steps_of
 
 
 @pytest.fixture
@@ -110,59 +112,23 @@ def test_done_tickets_limit(reg):
     assert len(done) == 3
 
 
-def test_append_step_and_get_steps(reg, tmp_path):
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
-
-    record = {
-        "step": "pretext_to_asm",
-        "timestamp": "2026-07-01T10_00_00",
-        "status": "success",
-        "run_dir": str(workdir / "pretext_to_asm" / "2026-07-01T10_00_00"),
-        "job_id": None,
-        "outputs": {"hap1_fa": "/path/to/hap1.fa"},
-    }
-    reg.append_step(workdir, record)
-
-    steps = reg.get_steps(workdir)
-    assert len(steps) == 1
-    assert steps[0]["step"] == "pretext_to_asm"
-    assert steps[0]["outputs"]["hap1_fa"] == "/path/to/hap1.fa"
-
-
-def test_get_steps_filtered_by_name(reg, tmp_path):
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
-
-    reg.append_step(workdir, {"step": "setup_curation", "status": "success"})
-    reg.append_step(workdir, {"step": "pretext_to_asm", "status": "success"})
-
-    assert len(reg.get_steps(workdir, "setup_curation")) == 1
-    assert len(reg.get_steps(workdir, "pretext_to_asm")) == 1
-    assert len(reg.get_steps(workdir)) == 2
-
-
-def test_get_steps_unknown_workdir(reg, tmp_path):
-    assert reg.get_steps(tmp_path / "nonexistent") == []
-
-
-def test_append_step_unknown_workdir_warns(reg, tmp_path, caplog):
+def test_finish_for_a_missing_workdir_warns_and_writes_nothing(reg, tmp_path, caplog):
     import logging
 
+    missing = tmp_path / "nonexistent"
     with caplog.at_level(logging.WARNING):
-        reg.append_step(tmp_path / "nonexistent", {"step": "qv", "status": "started"})
-    assert "no ticket found" in caplog.text
+        RunTracker(missing, registry=reg).finish("qv", missing / "run", "failed")
+    assert "No workdir" in caplog.text
+    assert not missing.exists()
 
 
-def test_patch_step_job_id(reg, tmp_path):
+def test_record_job_appends_a_started_record_with_the_job_id(reg, tmp_path):
     workdir = tmp_path / "work"
     workdir.mkdir()
     reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
 
     run_dir = workdir / "qv" / "2026-07-01T10_00_00"
-    reg.append_step(
+    seed_step(
         workdir,
         {
             "step": "qv",
@@ -173,19 +139,19 @@ def test_patch_step_job_id(reg, tmp_path):
         },
     )
 
-    reg.patch_step_job_id(workdir, "qv", run_dir, "99999")
+    RunTracker(workdir, registry=reg).record_job("qv", run_dir, "99999")
 
-    steps = reg.get_steps(workdir, "qv")
-    assert steps[0]["job_id"] == "99999"
+    steps = steps_of(workdir, "qv")
+    assert [(s["status"], s["job_id"]) for s in steps] == [("started", None), ("started", "99999")]
 
 
-def test_refresh_statuses_reads_from_steps_array(reg, tmp_path):
-    """refresh_statuses re-derives status from the registry steps array."""
+def test_refresh_statuses_reads_the_workdir_history(reg, tmp_path):
+    """refresh_statuses re-derives status from the workdir's runs.jsonl."""
     workdir = tmp_path / "work"
     workdir.mkdir()
     reg.add_ticket("RC-1234", "xbTest1", "species", workdir)
 
-    reg.append_step(
+    seed_step(
         workdir,
         {
             "step": "pretext_to_asm",
@@ -433,7 +399,7 @@ def _pending_hic_ticket(reg, tmp_path, *, cluster):
     run_dir = workdir / "hic_remapping" / "2026-09-22T14_15_05_hap1"
     run_dir.mkdir(parents=True)
     reg.add_ticket("RC-4949", "fKreAnd1", "Krefftichthys anderssoni", workdir)
-    reg.append_step(
+    seed_step(
         workdir,
         {
             "step": "hic_remapping",
@@ -450,7 +416,7 @@ def _pending_hic_ticket(reg, tmp_path, *, cluster):
 
 
 def _latest_hic_status(reg, workdir):
-    return reg.get_steps(workdir, "hic_remapping")[-1]["status"]
+    return steps_of(workdir, "hic_remapping")[-1]["status"]
 
 
 @pytest.fixture
@@ -497,7 +463,7 @@ def test_gone_job_with_outputs_succeeds_from_any_cluster(reg, tmp_path, bjobs_sa
 
     reg.refresh_statuses()
 
-    record = reg.get_steps(workdir, "hic_remapping")[-1]
+    record = steps_of(workdir, "hic_remapping")[-1]
     assert record["status"] == "success"
     assert record["outputs"]["hap1_normal_pretext"].endswith("fKreAnd1.hap1_normal.pretext")
 
@@ -543,7 +509,7 @@ def test_done_job_with_outputs_succeeds_in_the_sweep(reg, tmp_path, bjobs_says_d
 
     reg.refresh_statuses()
 
-    record = reg.get_steps(workdir, "hic_remapping")[-1]
+    record = steps_of(workdir, "hic_remapping")[-1]
     assert record["status"] == "success"
     assert record["outputs"]["hap1_normal_pretext"].endswith("fKreAnd1.hap1_normal.pretext")
 
@@ -567,7 +533,7 @@ def test_gone_job_of_a_step_without_output_specs_is_left_started(
     if has_output:
         (run_dir / "fKreAnd1.1.haplotigs.fa").touch()
     reg.add_ticket("RC-4949", "fKreAnd1", "Krefftichthys anderssoni", workdir)
-    reg.append_step(
+    seed_step(
         workdir,
         {
             "step": "haplotig_files",
@@ -583,4 +549,4 @@ def test_gone_job_of_a_step_without_output_specs_is_left_started(
 
     reg.refresh_statuses()
 
-    assert reg.get_steps(workdir, "haplotig_files")[-1]["status"] == "started"
+    assert steps_of(workdir, "haplotig_files")[-1]["status"] == "started"

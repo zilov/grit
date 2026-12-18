@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import click
 import yaml
@@ -84,7 +85,7 @@ class CurationContext:
     assembly_curated_dir: Path  # .../assembly/curated/<tol_id.release>/
 
     # --- working directory ---
-    workdir: Path  # .../working/<username>_curation/<tol_id>/
+    workdir: Path  # .../working/<username>_curation/<tol_id>/, or setup --workdir's path
 
     # --- NFS paths (from user config) ---
     pretext_maps_nfs: Path
@@ -103,6 +104,8 @@ class CurationContext:
     untracked: bool = False  # if True, tracker.start() marks runs as non-canonical
     bsub_ram: int | None = None  # if set, overrides a step's default LSF memory limit (MB)
     chromosome_list_files: int | None = None  # Jira "Chromosome list files"; None if unset/no Jira
+    foreign: bool = False  # another curator's ticket (`--user`): no registry read or written
+    forked_from: str | None = None  # `grit fork`: the curator whose ticket this copies
 
     # --- raw data ---
     yaml_data: dict[str, Any] = field(default_factory=dict)
@@ -138,6 +141,7 @@ class CurationContext:
         untracked: bool = False,
         bsub_ram: int | None = None,
         yaml_path: Path | None = None,
+        workdir: Path | None = None,
     ) -> "CurationContext":
         """
         Build a CurationContext directly from a parsed YAML dict and user config.
@@ -197,12 +201,15 @@ class CurationContext:
                 workdir,
                 print_only=print_only,
                 registry=RegistryManager(registry_dir=dry_run_root()),
+                hap_prefixes=(hap1_prefix, hap2_prefix),
             )
         else:
-            workdir = _derive_workdir(
+            workdir = workdir or _derive_workdir(
                 assembly_draft_dir.parent, cfg.username, tol_id, release_version
             )
-            tracker = RunTracker(workdir, print_only=print_only)
+            tracker = RunTracker(
+                workdir, print_only=print_only, hap_prefixes=(hap1_prefix, hap2_prefix)
+            )
 
         return cls(
             ticket_id=ticket_id,
@@ -247,19 +254,31 @@ class CurationContext:
         untracked: bool = False,
         bsub_ram: int | None = None,
         refresh_jira: bool = False,
+        workdir_override: Path | None = None,
+        owner: str | None = None,
+        detect_owner: Callable[[str], None] | None = None,
     ) -> "CurationContext":
         """
         Build context from the registry's cached Jira fields, else Jira (or yaml_override).
+
+        With *owner* (another curator's username) the workdir is theirs and no registry
+        is read or written. With *detect_owner*, an unregistered ticket whose workdir
+        exists only under one colleague becomes theirs once the callback returns.
         """
+        if owner:
+            if dry_run:
+                raise click.UsageError("--user and --dry-run can't be combined.")
+            user_config = {**user_config, "username": owner}
         cfg = UserConfig.from_dict(user_config)
 
         from grit.core.registry import RegistryManager
 
         yaml_path: Path | None = None
-        registry = RegistryManager.for_run(dry_run) if yaml_override is None else None
-        cached = None
-        if registry and not refresh_jira:
-            cached = (registry.find_ticket(ticket_id) or {}).get("jira")
+        registry = RegistryManager.for_run(dry_run)
+        entry = {} if owner else registry.find_ticket(ticket_id) or {}
+        cached = None if (refresh_jira or yaml_override is not None) else entry.get("jira")
+        if workdir_override is None and entry.get("workdir_override"):
+            workdir_override = Path(entry["workdir"])
 
         if yaml_override is not None:
             yaml_data = yaml_override
@@ -293,7 +312,7 @@ class CurationContext:
 
             raw_yaml_path = jira_issue.get_custom_field("yaml")
             yaml_path = Path(raw_yaml_path) if raw_yaml_path else None
-            if yaml_path:  # a YAML kept only as an attachment can't be cached
+            if yaml_path and not owner:  # a YAML kept only as an attachment can't be cached
                 registry.cache_jira(
                     ticket_id,
                     {
@@ -305,18 +324,45 @@ class CurationContext:
 
         teloseq = f"--teloseq {teloseq_raw}" if teloseq_raw else ""
 
-        ctx = cls.from_yaml(
-            ticket_id,
-            yaml_data,
-            user_config,
+        yaml_kwargs = dict(
             teloseq=teloseq,
             print_only=print_only,
             dry_run=dry_run,
             untracked=untracked,
             bsub_ram=bsub_ram,
             yaml_path=yaml_path,
+            workdir=workdir_override,
         )
-        return replace(ctx, chromosome_list_files=chr_lists)
+        ctx = cls.from_yaml(ticket_id, yaml_data, user_config, **yaml_kwargs)
+        if detect_owner and not (owner or entry or ctx.dry_run or ctx.workdir.exists()):
+            owner = _find_owner(ticket_id, ctx.workdir)
+            if owner:
+                detect_owner(owner)
+                user_config = {**user_config, "username": owner}
+                ctx = cls.from_yaml(ticket_id, yaml_data, user_config, **yaml_kwargs)
+        forked_from = entry.get("forked_from")
+        if forked_from:  # a fork never publishes over its source's release or maps
+            ctx = replace(
+                ctx,
+                assembly_curated_dir=ctx.workdir / "curated" / ctx.assembly_curated_dir.name,
+                curated_pretext_maps_nfs=ctx.workdir / "curated" / "pretext_maps",
+                forked_from=forked_from,
+            )
+        return replace(ctx, chromosome_list_files=chr_lists, foreign=bool(owner))
+
+
+def _find_owner(ticket_id: str, my_workdir: Path) -> str | None:
+    """The one other curator with a workdir for this ticket; UsageError if several."""
+    owners = sorted(
+        p.parent.name.removesuffix("_curation")
+        for p in my_workdir.parent.parent.glob(f"*_curation/{my_workdir.name}")
+        if p.is_dir()
+    )
+    if len(owners) > 1:
+        raise click.UsageError(
+            f"{ticket_id} has workdirs for {', '.join(owners)}; pick one with -U USERNAME."
+        )
+    return owners[0] if owners else None
 
 
 def _jira_int(raw: Any) -> int | None:
@@ -338,6 +384,14 @@ def _detect_assembly_type(
     Returns:
         (assembly_type, hap1_prefix, hap2_prefix)
     """
+    extra = sorted(
+        k for k in yaml_data if re.fullmatch(r"hap\d+", str(k)) and k not in ("hap1", "hap2")
+    )
+    if extra:
+        raise UnsupportedAssemblyTypeError(
+            f"YAML haplotype keys beyond hap2 ({', '.join(extra)}) are not supported yet — "
+            "extra haplotypes come from the HAPn tags painted in PretextView, not the YAML."
+        )
     if "hap1" in yaml_data:
         return "hap1", "hap1", "hap2"
     elif "primary" in yaml_data:

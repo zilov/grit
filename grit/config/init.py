@@ -30,11 +30,16 @@ COMPLETION_SNIPPET = (
 )
 
 
+def completion_enabled(bashrc: Path | None = None) -> bool:
+    """True if ~/.bashrc already has the completion line."""
+    bashrc = bashrc or Path.home() / ".bashrc"
+    return bashrc.exists() and "_GRIT_COMPLETE=bash_source grit" in bashrc.read_text()
+
+
 def enable_completion(bashrc: Path | None = None) -> bool:
     """Append the completion snippet to ~/.bashrc unless present; True if it was added."""
     bashrc = bashrc or Path.home() / ".bashrc"
-    text = bashrc.read_text() if bashrc.exists() else ""
-    if "_GRIT_COMPLETE=bash_source grit" in text:
+    if completion_enabled(bashrc):
         return False
     with bashrc.open("a") as f:
         f.write("\n" + COMPLETION_SNIPPET)

@@ -63,7 +63,7 @@ git pull && uv tool upgrade grit --reinstall
 
 ```bash
 # 1. Set up the ticket — downloads the assembly, copies pretext maps, etc.
-grit setup -t RC-1234
+grit setup -t RC-2345
 
 # grit waits until the .agp file appears in the workdir — curate genome manually 
 # in PretextView and copy agp to the workdir to continue
@@ -71,21 +71,21 @@ grit setup -t RC-1234
 # 2. Post-curation — runs the whole chain (pretext-to-asm, haplotig-files,
 # hic-remapping/curationpretext) in one go. Add --hap2 if you want to run
 # curationpretext for both haplotypes
-grit post-curation -t RC-1234
-grit post-curation -t RC-1234 --hap2
+grit post-curation -t RC-2345
+grit post-curation -t RC-2345 --hap2
 
 # or run the steps individually:
-grit pretext-to-asm -t RC-1234
-grit haplotig-files -t RC-1234
-grit hic-remapping -t RC-1234 # hap1 only
-grit hic-remapping -t RC-1234 --hap2 # hap1 and hap2 (hap1 skipped if its map
+grit pretext-to-asm -t RC-2345
+grit haplotig-files -t RC-2345
+grit hic-remapping -t RC-2345 # hap1 only
+grit hic-remapping -t RC-2345 --hap2 # hap1 and hap2 (hap1 skipped if its map
                                      # is newer than its canonical FASTA)
 
 # 3. Copying results to curated directory + run qv/completeness check
-grit finalize-qc -t RC-1234
+grit finalize-qc -t RC-2345
 
 # 4. Post-processing (short alias — pp)
-grit pp -t RC-1234
+grit pp -t RC-2345
 ```
 
 ### AGP tags are checked before anything is submitted
@@ -109,49 +109,49 @@ Run these as needed, typically after `setup` or after `pretext-to-asm`.
 ```bash
 # Find the closest reference genome (needed before fastga/busco-synteny,
 # unless you pass those steps an explicit --reference)
-grit find-reference -t RC-1234
+grit find-reference -t RC-2345
 
 # The search doesn't always pick the genome you want. When you already have a
 # better one, point at it instead — this skips the NCBI download and preps your
 # file the same way, so every later step finds it where it expects to:
-grit find-reference -t RC-1234 --local /path/to/reference.fa
+grit find-reference -t RC-2345 --local /path/to/reference.fa
 
 # Determine sex from BUSCO (typically right after setup - runs on original.fa)
-grit sex-matcher -t RC-1234
+grit sex-matcher -t RC-2345
 
 # FastGA synteny of curated fasta against a reference 
 # (after find-reference AND pretext-to-asm, or with an explicit --reference)
-grit fastga -t RC-1234
-grit fastga -t RC-1234 --reference /path/to/reference.fa
-grit fastga-stats -t RC-1234 # table - top ref chromosome alignment for each super  
-grit fastga-synteny -t RC-1234 --min-align-len 10000 ## not properly tested yet
+grit fastga -t RC-2345
+grit fastga -t RC-2345 --reference /path/to/reference.fa
+grit fastga-stats -t RC-2345 # table - top ref chromosome alignment for each super  
+grit fastga-synteny -t RC-2345 --min-align-len 10000 ## not properly tested yet
 
 # BUSCO on the curated assembly (after pretext-to-asm)
-grit busco-curated -t RC-1234 --lineage insecta_odb10
+grit busco-curated -t RC-2345 --lineage insecta_odb10
 
 # BUSCO synteny between curated fasta and reference (after pretext-to-asm)
-grit busco-synteny -t RC-1234 --lineage insecta_odb10
-grit busco-synteny -t RC-1234 --lineage insecta_odb10 --reference /path/to/reference.fa
+grit busco-synteny -t RC-2345 --lineage insecta_odb10
+grit busco-synteny -t RC-2345 --lineage insecta_odb10 --reference /path/to/reference.fa
 
 # Contamination screening (after pretext-to-asm)
-grit blast-contaminants -t RC-1234
+grit blast-contaminants -t RC-2345
 
 # Blast chosen draft scaffolds (headers as in original.fa, any haplotype),
 # canonical is not changed. Writes a taxonomy table + BED with KEEP/REMOVE/NO_HIT
-grit blast-target -t RC-1234 --headers "HAP1_SCAFFOLD_12,HAP2_SCAFFOLD_7"
+grit blast-target -t RC-2345 --headers "HAP1_SCAFFOLD_12,HAP2_SCAFFOLD_7"
 # or from a file, one header per line
-grit blast-target -t RC-1234 --headers targets.txt
+grit blast-target -t RC-2345 --headers targets.txt
 
 # Rename and orient scaffolds against a reference (after pretext-to-asm)
-grit rename-and-orient -t RC-1234
-grit rename-and-orient -t RC-1234 --hap2   # after hap1 finishes: hap2 with hap1's mapping table
+grit rename-and-orient -t RC-2345
+grit rename-and-orient -t RC-2345 --hap2   # after hap1 finishes: hap2 with hap1's mapping table
 
 # Check which scaffold is the largest in super from the AGP (after pretext-to-asm/post-curation)
-grit super-to-scaffold -t RC-1234 # outputs table super - largest scaffold 
+grit super-to-scaffold -t RC-2345 # outputs table super - largest scaffold 
 
 # Second pass over microchromosomes if the first curation pass didn't split them
-grit microchromosome-second-shot -t RC-1234 # before microchromosome curation
-grit microchromosome-combine -t RC-1234 # after microchromosome curation
+grit microchromosome-second-shot -t RC-2345 # before microchromosome curation
+grit microchromosome-combine -t RC-2345 # after microchromosome curation
 ```
 
 ## 4. `grit status`
@@ -166,7 +166,7 @@ run, last run time, and status (`success`/`failed`/`running`).
 
 ```bash
 # Full history + next-step guidance for one ticket
-grit status -t RC-1234
+grit status -t RC-2345
 ```
 
 For a single ticket this prints, in order:
@@ -188,11 +188,11 @@ For a single ticket this prints, in order:
 - **AGP copy command** — the exact `scp` command to copy your locally-saved
   `.agp` from PretextView up to the workdir.
 - **Next-step tip** — one of:
-  - re-run `grit post-curation -t RC-1234` if the AGP or `original.fa` is
+  - re-run `grit post-curation -t RC-2345` if the AGP or `original.fa` is
     newer than the curated FASTA (curation changed since the last post-curation run)
-  - run `grit post-curation -t RC-1234` if the AGP was just copied and
+  - run `grit post-curation -t RC-2345` if the AGP was just copied and
     post-curation hasn't run yet
-  - run `grit finalize-qc -t RC-1234` once HiC remapping succeeded
+  - run `grit finalize-qc -t RC-2345` once HiC remapping succeeded
   - for bird genomes (ToL ID starting with `b`) that haven't run
     microchromosome second-shot yet, a reminder that it may be needed
 - **Submission notes** link, once `merquryk` output exists in the curated dir.
@@ -201,13 +201,13 @@ For a single ticket this prints, in order:
 
 ```bash
 # Print the commands a step would run, without running them
-grit setup -t RC-1234 --print-only
+grit setup -t RC-2345 --print-only
 
 # Increase bsub ram for some steps
-grit [step] -t RC-1234 --bsub-ram NUM
+grit [step] -t RC-2345 --bsub-ram NUM
 
 # Run a step without its output counting as canonical (see §7)
-grit [step] -t RC-1234 --untracked
+grit [step] -t RC-2345 --untracked
 ```
 
 `--print-only` shows you the command; it runs nothing and changes nothing.
@@ -220,9 +220,9 @@ NFS access. It never touches the real registry, a real workdir or the curated
 release directory.
 
 ```bash
-grit --dry-run setup -t RC-1234
-grit --dry-run pretext-to-asm -t RC-1234
-grit --dry-run status -t RC-1234
+grit --dry-run setup -t RC-2345
+grit --dry-run pretext-to-asm -t RC-2345
+grit --dry-run status -t RC-2345
 ```
 
 If both flags are given, `--print-only` wins.
@@ -269,7 +269,7 @@ none.
 ### Seeing it
 
 ```bash
-grit status -t RC-1234
+grit status -t RC-2345
 ```
 
 Two places in that output answer the question:
@@ -285,11 +285,11 @@ Two places in that output answer the question:
 
 If one of these steps ran and you are not happy with the result, **you do not
 have to redo the pipeline**. The step's output is canonical only because it is
-the freshest one — demote it (by the run ID in `grit status -t RC-1234`'s ID
+the freshest one — demote it (by the run ID in `grit status -t RC-2345`'s ID
 column) and the previous file takes over again:
 
 ```bash
-grit untrack -t RC-1234 --run 3f9a1c2e
+grit untrack -t RC-2345 --run 3f9a1c2e
 ```
 
 Nothing is deleted and no other step re-runs. See
@@ -306,7 +306,7 @@ over as the canonical file. Every run has a short ID, shown in the ID column of
 with `--run`/`-r`:
 
 ```bash
-grit untrack -t RC-1234 --run 3f9a1c2e
+grit untrack -t RC-2345 --run 3f9a1c2e
 ```
 
 It changes nothing else: the files stay on disk, the run stays in the step
@@ -323,7 +323,7 @@ prefix is refused with the list of candidate runs.
 To bring it back:
 
 ```bash
-grit retrack -t RC-1234 --run 3f9a1c2e
+grit retrack -t RC-2345 --run 3f9a1c2e
 ```
 
 `retrack` promotes that run again using the outputs it recorded when it ran, so
@@ -332,9 +332,9 @@ it works even if the run has since scrolled far down the history.
 A typical loop is: check what's canonical now, demote, check again.
 
 ```bash
-grit status -t RC-1234                  # Canonical column: fa(1) on blast_contaminants, ID 3f9a1c2e
-grit untrack -t RC-1234 -r 3f9a
-grit status -t RC-1234                  # fa(1) moved back to the previous step
+grit status -t RC-2345                  # Canonical column: fa(1) on blast_contaminants, ID 3f9a1c2e
+grit untrack -t RC-2345 -r 3f9a
+grit status -t RC-2345                  # fa(1) moved back to the previous step
 ```
 
 ### What untrack does not cover: several `fastga` runs
@@ -350,11 +350,11 @@ its run directory becomes the newest — or hand `rename-and-orient` a mapping
 table directly:
 
 ```bash
-grit fastga -t RC-1234 --reference /path/to/the_one_you_want.fa
-grit rename-and-orient -t RC-1234
+grit fastga -t RC-2345 --reference /path/to/the_one_you_want.fa
+grit rename-and-orient -t RC-2345
 
 # or skip the PAF entirely
-grit rename-and-orient -t RC-1234 --mapping-table /path/to/mapping.tsv
+grit rename-and-orient -t RC-2345 --mapping-table /path/to/mapping.tsv
 ```
 
 ### Running a step without it counting
@@ -363,7 +363,7 @@ If you already know a run is exploratory — comparing two references, testing a
 lineage — pass `--untracked` and it never becomes canonical in the first place:
 
 ```bash
-grit rename-and-orient -t RC-1234 --untracked
+grit rename-and-orient -t RC-2345 --untracked
 ```
 
 The run still appears in `grit status` with its outputs recorded, just marked
@@ -379,20 +379,20 @@ against the curated assembly. If it needs another round of manual curation:
 
 ```bash
 # 1. Pull the remapped map down and curate it in PretextView as usual.
-#    `grit status -t RC-1234` prints a ready-to-paste scp command for it.
+#    `grit status -t RC-2345` prints a ready-to-paste scp command for it.
 
 # 2. Copy the new AGP into the recurate directory (not the workdir root)
 scp yourmap.agp farm:{workdir}/recurate/{tol_id}.{hap}.recurate.agp
 
 # 3. Build the new assembly from it
-grit pretext-to-asm-recurate -t RC-1234           # hap1 / primary
-grit pretext-to-asm-recurate -t RC-1234 --hap2    # hap2 / alternate
+grit pretext-to-asm-recurate -t RC-2345           # hap1 / primary
+grit pretext-to-asm-recurate -t RC-2345 --hap2    # hap2 / alternate
 
 # 4. Remap Hi-C against the new assembly
-grit hic-remapping -t RC-1234 [--hap2]   # --hap2: both; an up-to-date hap1 map is skipped
+grit hic-remapping -t RC-2345 [--hap2]   # --hap2: both; an up-to-date hap1 map is skipped
 
 # steps 3 and 4 in one go:
-grit post-curation-recurate -t RC-1234 [--hap2]
+grit post-curation-recurate -t RC-2345 [--hap2]
 ```
 
 A recurate map is built from the curated FASTA, so scaffolds curated as unlocs
@@ -408,7 +408,7 @@ carry on with `blast-contaminants` / `rename-and-orient` — each of those, run
 now, becomes canonical in turn.
 
 ```bash
-grit finalize-qc -t RC-1234
+grit finalize-qc -t RC-2345
 ```
 
 ## 9. Worked pipelines, with canonical shown at each step
@@ -425,28 +425,28 @@ become canonical themselves.
 ### Ordinary genome
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate in PretextView, copy the AGP into the workdir
 
-grit post-curation -t RC-1234        # pretext-to-asm + haplotig-files + hic-remapping
+grit post-curation -t RC-2345        # pretext-to-asm + haplotig-files + hic-remapping
 #   fa, chr, hap  ->  pretext_to_asm
 
-grit finalize-qc -t RC-1234          # reads the canonical files, changes nothing
-grit pp -t RC-1234
+grit finalize-qc -t RC-2345          # reads the canonical files, changes nothing
+grit pp -t RC-2345
 ```
 
 ### Ordinary, with hap2 also curated
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate both haplotypes, copy both AGPs into the workdir
 
-grit post-curation -t RC-1234 --hap2   # --hap2: hap1 and hap2
+grit post-curation -t RC-2345 --hap2   # --hap2: hap1 and hap2
 #   hap1:  fa, chr, hap  ->  pretext_to_asm
 #   hap2:  fa, chr, hap  ->  pretext_to_asm
 
-grit finalize-qc -t RC-1234
-grit pp -t RC-1234
+grit finalize-qc -t RC-2345
+grit pp -t RC-2345
 ```
 
 One `pretext-to-asm` run produces both haplotypes' files, so both haplotypes
@@ -455,104 +455,104 @@ point at the same step.
 ### Analysis steps, which never change canonical
 
 ```bash
-grit setup -t RC-1234
-grit sex-matcher -t RC-1234          # runs on original.fa, before curation
-grit find-reference -t RC-1234
+grit setup -t RC-2345
+grit sex-matcher -t RC-2345          # runs on original.fa, before curation
+grit find-reference -t RC-2345
 # curate, copy the AGP
 
-grit post-curation -t RC-1234
+grit post-curation -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm
 
-grit fastga -t RC-1234               # all of these read the canonical FASTA
-grit fastga-stats -t RC-1234
-grit busco-curated -t RC-1234
-grit busco-synteny -t RC-1234
-grit qv -t RC-1234
-grit super-to-scaffold -t RC-1234
+grit fastga -t RC-2345               # all of these read the canonical FASTA
+grit fastga-stats -t RC-2345
+grit busco-curated -t RC-2345
+grit busco-synteny -t RC-2345
+grit qv -t RC-2345
+grit super-to-scaffold -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm    (unchanged — none of them join the pool)
 
-grit finalize-qc -t RC-1234
+grit finalize-qc -t RC-2345
 ```
 
 ### Microchromosomes (birds)
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate, copy the AGP
 
-grit pretext-to-asm -t RC-1234
+grit pretext-to-asm -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm
 
-grit microchromosome-second-shot -t RC-1234   # reads canonical, doesn't change it
+grit microchromosome-second-shot -t RC-2345   # reads canonical, doesn't change it
 # curate the merged microchromosome map, copy the new AGP into the workdir
 
-grit microchromosome-combine -t RC-1234
+grit microchromosome-combine -t RC-2345
 #   fa, chr  ->  microchromosome_combine
 #   hap      ->  pretext_to_asm            (combine doesn't produce haplotigs)
 
-grit hic-remapping -t RC-1234
-grit finalize-qc -t RC-1234
+grit hic-remapping -t RC-2345
+grit finalize-qc -t RC-2345
 ```
 
 ### Contaminant check
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate, copy the AGP
 
-grit pretext-to-asm -t RC-1234
+grit pretext-to-asm -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm
 
-grit blast-contaminants -t RC-1234
+grit blast-contaminants -t RC-2345
 #   fa   ->  blast_contaminants
 #   chr  ->  pretext_to_asm
 #   hap  ->  pretext_to_asm
 
-grit hic-remapping -t RC-1234
-grit finalize-qc -t RC-1234
+grit hic-remapping -t RC-2345
+grit finalize-qc -t RC-2345
 ```
 
 ### Rename and orient
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate, copy the AGP
 
-grit pretext-to-asm -t RC-1234
-grit find-reference -t RC-1234               # or --local /path/to/reference.fa
+grit pretext-to-asm -t RC-2345
+grit find-reference -t RC-2345               # or --local /path/to/reference.fa
                                              # if the search picks the wrong genome
-grit fastga -t RC-1234                       # rename-and-orient needs its PAF,
+grit fastga -t RC-2345                       # rename-and-orient needs its PAF,
                                              # unless you pass --mapping-table
 
-grit rename-and-orient -t RC-1234 --hap2     # --hap2 once hap1 finished: hap2 only,
+grit rename-and-orient -t RC-2345 --hap2     # --hap2 once hap1 finished: hap2 only,
                                              # reusing hap1's mapping table
 #   hap1:  fa, chr  ->  rename_and_orient
 #   hap2:  fa, chr  ->  rename_and_orient_hap2
 #   both:  hap      ->  pretext_to_asm       (it doesn't produce haplotigs)
 
-grit hic-remapping -t RC-1234
-grit finalize-qc -t RC-1234
+grit hic-remapping -t RC-2345
+grit finalize-qc -t RC-2345
 ```
 
 ### Re-curating the remapped map
 
 ```bash
-grit setup -t RC-1234
+grit setup -t RC-2345
 # curate, copy the AGP
 
-grit post-curation -t RC-1234
+grit post-curation -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm
 
 # curate {hap}_remapped.pretext, drop the AGP at
 # {workdir}/recurate/{tol_id}.{hap}.recurate.agp
 
-grit post-curation-recurate -t RC-1234           # recurate + remap, hap1
+grit post-curation-recurate -t RC-2345           # recurate + remap, hap1
 #   hap1:  fa, chr, hap  ->  pretext_to_asm_recurate
 
-grit post-curation-recurate -t RC-1234 --hap2    # here --hap2 means INSTEAD of hap1
+grit post-curation-recurate -t RC-2345 --hap2    # here --hap2 means INSTEAD of hap1
 #   hap2:  fa, chr, hap  ->  pretext_to_asm_recurate_hap2
 
-grit finalize-qc -t RC-1234
+grit finalize-qc -t RC-2345
 ```
 
 ### Everything at once: contaminants, renaming, then recuration
@@ -560,25 +560,25 @@ grit finalize-qc -t RC-1234
 The case where "freshest wins" is easiest to lose track of.
 
 ```bash
-grit pretext-to-asm -t RC-1234
+grit pretext-to-asm -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm
 
-grit blast-contaminants -t RC-1234
+grit blast-contaminants -t RC-2345
 #   fa   ->  blast_contaminants
 #   chr  ->  pretext_to_asm
 
-grit rename-and-orient -t RC-1234
+grit rename-and-orient -t RC-2345
 #   fa, chr  ->  rename_and_orient
 #   hap      ->  pretext_to_asm
 
-grit hic-remapping -t RC-1234
+grit hic-remapping -t RC-2345
 # curate the remapped map, drop the recurate AGP
 
-grit pretext-to-asm-recurate -t RC-1234
+grit pretext-to-asm-recurate -t RC-2345
 #   fa, chr, hap  ->  pretext_to_asm_recurate     (freshest, so it takes all three)
 
-grit hic-remapping -t RC-1234
-grit finalize-qc -t RC-1234
+grit hic-remapping -t RC-2345
+grit finalize-qc -t RC-2345
 ```
 
 Two things to watch in this one:

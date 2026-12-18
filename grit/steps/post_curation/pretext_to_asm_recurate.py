@@ -11,7 +11,12 @@ import rich_click as click
 from grit.core.base_command import GritCommand
 from grit.core.context import CurationContext
 from grit.steps.post_curation.pretext_to_asm import _run_pretext_to_asm_core
-from grit.utils.helpers import find_canonical_fa, find_canonical_haplotigs, iter_agp_rows
+from grit.utils.helpers import (
+    find_canonical_fa,
+    find_canonical_haplotigs,
+    iter_agp_rows,
+    refuse_hap2_on_single_hap,
+)
 from grit.utils.output import print_done, print_step_header, print_tip
 
 log = logging.getLogger(__name__)
@@ -154,6 +159,8 @@ def run_pretext_to_asm_recurate(ctx: CurationContext, hap_prefix: str, step_name
     ``pretext_to_asm_recurate_hap2`` for hap2) so each haplotype's recuration
     status is fully independent.
     """
+    if hap_prefix == ctx.hap2_prefix:
+        refuse_hap2_on_single_hap(ctx)
     log.info(
         "pretext-to-asm-recurate | ticket=%s tol_id=%s hap=%s",
         ctx.ticket_id,

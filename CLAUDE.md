@@ -4,7 +4,7 @@ Genome curation pipeline CLI for the Sanger Tree of Life curation team. Wraps HP
 
 ## What it does
 
-Automates pre- and post-curation steps around manual genome assembly curation in PretextView. A curator runs `grit setup -t RC-1234`, curates manually, then runs a chain of post-curation steps (`pretext-to-asm`, `hic-remapping`, `qv`, `finalize-qc`).
+Automates pre- and post-curation steps around manual genome assembly curation in PretextView. A curator runs `grit setup -t RC-2345`, curates manually, then runs a chain of post-curation steps (`pretext-to-asm`, `hic-remapping`, `qv`, `finalize-qc`).
 
 ## Architecture
 
@@ -13,12 +13,12 @@ Automates pre- and post-curation steps around manual genome assembly curation in
 `CurationContext` is a frozen dataclass created once from a Jira ticket ID + user config. It holds all parsed YAML fields, computed file paths, and flags (`print_only`). All step functions accept `ctx: CurationContext` and have no global state.
 
 ```python
-ctx = CurationContext.from_ticket("RC-1234", user_config)
+ctx = CurationContext.from_ticket("RC-2345", user_config)
 # or for tests / local YAML:
-ctx = CurationContext.from_yaml("RC-1234", yaml_data, user_config)
+ctx = CurationContext.from_yaml("RC-2345", yaml_data, user_config)
 ```
 
-**Workdir derivation:** computed from the draft assembly path by replacing `assembly/draft` → `working`, appending `/<username>_curation/<tol_id>/` — or `<tol_id>.<v>` for release version v ≥ 2, so a re-release gets its own workdir and registry entry. `from_ticket` takes the version from the Jira `release_version` custom field (`get_release_version()`), falling back to the YAML value / 1 with a warning when it is empty. No separate `curations_dir` setting.
+**Workdir derivation:** computed from the draft assembly path by replacing `assembly/draft` → `working`, appending `/<username>_curation/<tol_id>/` — or `<tol_id>.<v>` for release version v ≥ 2, so a re-release gets its own workdir and registry entry — on every command, unless the ticket was set up with `setup --workdir PATH` (a new folder; for training). That marks the registry entry `workdir_override: true`, and `from_ticket` (`--yaml` included) then uses the stored `workdir`, since step history is keyed by workdir. `setup` refuses to change a registered ticket's workdir (`grit remove` and set up again). `--dry-run` always uses `dry_run_root()/<ticket>`. The curated dir never depends on the workdir. `from_ticket` takes the version from the Jira `release_version` custom field (`get_release_version()`), falling back to the YAML value / 1 with a warning when it is empty. No separate `curations_dir` setting.
 
 **Jira is read once per ticket, not per command:** after a Jira fetch, `from_ticket` stores the
 YAML path, `release_version` and teloseq in the ticket's registry entry (`jira` key,
@@ -107,7 +107,7 @@ lines are included; nested blocks are fine (see `finalize_qc.py`).
 Built with `rich-click`. Entry point: `grit/core/click_cli.py`.
 
 ```
-grit [--yaml FILE] [--print-only] [--logging-level LEVEL] <COMMAND> -t RC-1234
+grit [--yaml FILE] [--print-only] [--logging-level LEVEL] <COMMAND> -t RC-2345
 ```
 
 `GlobalState` carries shared flags; `build_context()` constructs `CurationContext` from it. `GritCommand` (in `base_command.py`) is a shared Click base class that auto-injects `--ticket / -t`.
@@ -141,8 +141,8 @@ Six scenarios, in `SCENARIOS` (`grit/core/tutorial_lessons.py`), selected with
 - `canonical-changes` (hard) — tutorial 3: `microchromosome-second-shot` +
   `microchromosome-combine`, `blast-contaminants`, `find-reference --local`,
   `rename-and-orient`.
-- `recurate` (medium) — tutorial 4: `post-curation` then
-  `post-curation-recurate` for hap1 (hap2 recuration is not supported yet).
+- `recurate` (medium) — tutorial 4: `post-curation --hap2` then
+  `post-curation-recurate` for hap1 and `post-curation-recurate --hap2` for hap2.
 - `other` (medium) — tutorial 5: `sex-matcher`, `blast-contaminants --untracked`,
   a `rename-and-orient` run that comes out wrong, `grit untrack -r <id>` (the ID
   read off `grit status`) for each haplotype's run to back it out, then a corrected `rename-and-orient --mapping-table` redo.
@@ -151,8 +151,9 @@ Six scenarios, in `SCENARIOS` (`grit/core/tutorial_lessons.py`), selected with
 
 Tutorial 0 has no ticket and nothing to type: five text screens (built with
 `_read()` in `tutorial_lessons.py`, each a `manual_action` that just waits for
-Enter) covering what happens to an assembly before curation, assembly types,
-what a curator does, what grit is, and how it works. It has no sandbox to
+Enter) covering what happens to an assembly before curation, assembly types
+(including that pretext-to-asm writes one haplotype per painted `HAPn` tag and
+finalize-qc copies them all), what a curator does, what grit is, and how it works. It has no sandbox to
 reset and no `--dry-run` in its base args, so `Scenario` carries one more field
 for it: `is_overview: bool = False`. `run_scenario()` checks it to skip the
 usual `_reset_sandbox()` + `--dry-run` base setup. The overview ends with a
@@ -251,14 +252,28 @@ External config: `~/.grit/grit_curation_config.yaml` (not committed) — run `gr
 
 ### Registry durability
 
-`RegistryManager` is the only record of step history and is written from every
-login *and* compute node over NFS, so `grit/core/registry.py` is deliberately
-defensive and must stay that way:
+Step history is not in the registry. It lives in `<workdir>/.grit/runs.jsonl`,
+owned by `RunTracker` (`grit/core/run_tracker.py`): append-only, one JSON record
+per line, each written with a single `O_APPEND` `write()` (`append_record()`),
+created `0660` so a colleague's epilogue can append. Never rewrite or
+read-modify-write it — lustre serialises `O_APPEND` across clients, which is
+what lets compute-node epilogues and the curator write without a lock (NFS does
+not, so `setup --workdir` refuses a non-lustre path). `record_job()` appends a
+second `started` record carrying `job_id` rather than patching. Every record
+carries `user` (the OS user) and `grit_version`. `read_records()` caches each
+file per process by byte offset and skips a line that isn't JSON. `done`
+(`update_status(..., "done")`) stamps `done_at` and archives the file to
+`~/.grit/history/<ticket>.jsonl`, which `history()` reads once the workdir file
+is gone; `delete_ticket` removes it.
+
+`RegistryManager` is now the ticket list only and is written only by
+interactive commands, but it is still the only list of tickets, so
+`grit/core/registry.py` is deliberately defensive and must stay that way:
 
 - **Reads fail closed.** An existing but unparseable registry raises
   `RegistryError` (a `ClickException`, so the curator sees a message, not a
   traceback). Never make `_load()` return `[]` on a read error — an empty read
-  followed by any write erases every ticket and all step history.
+  followed by any write erases every ticket.
 - **Every write keeps the version it replaces**: `grit_registry.json.bak`, plus a
   once-a-day `grit_registry.<date>.json` snapshot (last `SNAPSHOT_RETENTION`
   kept). The `RegistryError` message lists them as `cp` commands.
@@ -266,8 +281,9 @@ defensive and must stay that way:
   named for the writing host and pid (never a shared `grit_registry.tmp`) and
   chmods 0600. Add new registry-adjacent files through it too.
 
-Concurrent read-modify-write can still lose a record; serialising that is a
-storage-format decision (`CORR-02`), not something to improvise per call site.
+Two interactive commands at once can still lose a registry write (a status or
+Jira cache is re-derived; a lost `add_ticket` shows). If anything starts writing
+the registry from compute nodes again, that needs a lock (`TODO/done/63_registry_lock.md`).
 
 ## Key conventions
 
@@ -295,11 +311,33 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   recovery paths that finish *without* `untracked` (`_refresh_pending_jobs`,
   `_resolve_gone_job`, `status`'s bjobs fallback, `sex_matcher`'s resubmit
   guard) only act on records with `status="started"`, which an untracked run
-  never has — for the same reason `record_job()` finds nothing to patch, so an
+  never has — for the same reason `record_job()` records nothing for it, so an
   untracked bsub run stores no `job_id` and can't be recovered via bjobs.
   The resolvers' filesystem fallbacks honour the marker too: `find_latest_dir()`
   never returns a run dir whose latest record is `untracked` (for any caller), so
   an `--untracked` run cannot become canonical just by being the newest dir on disk.
+- **`--user/-U USERNAME`** — work on a colleague's ticket (`-u` is `--untracked`).
+  Injected by `GritCommand`, also on `status`/`untrack`/`retrack`.
+  `from_ticket(owner=...)` derives the workdir from their username and never
+  reads or writes any registry (`ctx.foreign`); `status -U` is read-only (no
+  bjobs sweep). A step under `-U` sets umask 002, which `_submit_bsub` carries
+  into the job as `umask 002 &&`. `_state-update` falls back to the run's start
+  record (which carries `tol_id` and `hap{1,2}_prefix`) for a workdir missing
+  from the registry, and `pending_jobs()` skips records whose `user` isn't the
+  caller — LSF's answer about someone else's job is not evidence. `setup` and
+  `--dry-run` refuse it. `grit fork -t X -U alice --workdir PATH` copies her
+  `runs.jsonl` into a new workdir and registers X in *my* registry with
+  `workdir_override` + `forked_from`; `from_ticket` then points
+  `assembly_curated_dir`/`curated_pretext_maps_nfs` into `PATH/curated/` and
+  `pp` refuses (`ctx.forked_from`) — her recorded paths are only read. See
+  `TODO/done/65_cross_user.md`.
+  Without `-U`, an unregistered ticket whose derived workdir is missing is looked
+  up as `working/*_curation/<name>` (`_find_owner`, via
+  `from_ticket(detect_owner=callback)`): one match is the owner, several a
+  `UsageError`. `status` passes a callback that only prints; steps and
+  `untrack`/`retrack` pass `owner_check()` (`click_cli.py`): `--print-only` accepts
+  with a warning, a write asks `[y/N]` (refused off a tty) and then
+  acts like `-U`. `setup` passes `build_context(detect_owner=False)`.
 - **No global state** — everything flows through `ctx`
 - **`print_only` everywhere** — every step respects `ctx.print_only`; `_run()` enforces it
 - **`--dry-run`** — a separate mode from `print_only`, for exercising step-sequencing/
@@ -352,8 +390,9 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   `FileNotFoundError` for `ctx.hap2_prefix` on a single-hap ticket via
   `_refuse_missing_hap2()` — their alias/no-prefix fallbacks would otherwise
   hand back hap1's file as `alternate`'s — and `refuse_hap2_on_single_hap()`
-  makes `hic-remapping --hap2` / `rename-and-orient --hap2` a `UsageError`
-  before anything is started or submitted.
+  makes `hic-remapping --hap2` / `rename-and-orient --hap2` /
+  `pretext-to-asm-recurate --hap2` (so `post-curation-recurate --hap2`) a
+  `UsageError` before anything is started or submitted.
 - **`--hap2` means hap1 *and* hap2** on `hic-remapping`, `post-curation` and
   `rename-and-orient` (without it, hap1 only). On `rename-and-orient` without
   `--mapping-table`, hap2 needs hap1's mapping table, so `--hap2` reuses the table of
@@ -375,19 +414,35 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   FASTA, not the file passed. `hic-remapping --force` drops it too (same
   `fresh_fasta` path) — the only way to remap when, e.g., `grit untrack` of the
   newest run leaves an older map that is still newer than the FASTA.
-- **hap2 assembly level is decided by `finalize-qc`**, not Jira: `post_process_rc`
+  `hic-remapping --hap N` (repeatable) remaps exactly haplotype N — `--hap 3 --hap 4`
+  does not imply hap1, and `--hap2` is unioned with it (`--hap2 --hap 3` = 1, 2, 3).
+  `run_hic_remapping(ctx, haps=[...])` takes haplotype numbers; each is tracked as
+  `hic_step(n)` = `hic_remapping` for 1, `hic_remapping_hap{N}` otherwise, with
+  output keys `hap{N}_pretext`/`hap{N}_normal_pretext` (`_output_specs(n)`). Every
+  lookup that names these steps matches `hic_remapping_hap\d+` (`_get_step_specs`,
+  `verify_outputs`' manifest lookup, cleanup), so the epilogue/bjobs paths work for
+  hap3+. `post-curation`/`post-curation-recurate` keep `--hap2` only.
+- **Haplotype levels are decided by `finalize-qc`**, not Jira: `post_process_rc`
   publishes a haplotype at chromosome level iff its curated `*.chromosome.list.csv`
-  is non-empty, and the Jira "Chromosome list files" field is filled by hand only
-  after finalize-qc. `_hap2_chromosome_level()` takes `--hap2-level`, else guesses
-  chromosome only if `hic_remapping_hap2` has output and makes the curator confirm
-  that guess with an explicit `y` (`[y/N]`; N stops with a `UsageError` pointing at
-  `--hap2-level`); non-tty, print-only and dry-run take the guess with a warning. A
-  scaffold-level hap2 gets an emptied (`truncate -s 0`) chr list — the file must
-  still exist for pp.
+  is non-empty, and the Jira "Chromosome list files" field (1 or 2) is filled by hand
+  only after finalize-qc. finalize-qc copies every `curated_haps(ctx)` haplotype;
+  `_chromosome_haps()` applies `--hap-level N=chromosome|scaffold` (repeatable,
+  `1=scaffold` allowed; `--hap2-level` is a hidden alias for `2=`) first, else takes
+  hap1 as chromosome and any other haplotype as chromosome iff `hic_remapping_hap{N}`
+  has output. hap2's guess, and a mapped hap3+'s, must be confirmed with an explicit
+  `y` (`[y/N]`; N stops with a `UsageError` pointing at `--hap-level`); non-tty,
+  print-only and dry-run take the guess with a warning. **At most two haplotypes go out
+  at chromosome level**: more than two candidates is a `UsageError` before anything is
+  copied, in every mode including print-only/dry-run — grit never picks. A
+  scaffold-level haplotype gets an emptied (`truncate -s 0`) chr list — the file must
+  still exist for pp — but its map is still copied to NFS when it has one.
   `grit pp` cross-checks: `ctx.chromosome_list_files` (Jira `customfield_13210`,
-  read in `from_ticket`; None under `--yaml`) must agree with the hap2 curated chr
-  list — 1 + non-empty or 2 + empty → `UsageError` printing the fix (`truncate -s 0`,
-  or `finalize-qc --hap2-level chromosome`).
+  read in `from_ticket`; None under `--yaml`) must equal the number of non-empty
+  curated chr lists over all `curated_haps(ctx)` → else `UsageError` printing the
+  fixes (`truncate -s 0`, `finalize-qc --hap-level N=chromosome`, or the Jira field).
+  For a polyploid, Jira `curated_haplotypes` must be filled by hand before `grit pp`
+  (the deployed GritJiraIssue's `get_haplotypes` exits while it is empty); grit
+  neither reads nor writes it, and finalize-qc's closing tip says so.
 - **`require_workdir(ctx)`** — guards steps that need an existing workdir; skipped in print_only mode
 - **`log.*` not `print()`** — use Python `logging`; `RichHandler` formats output
 - **Minimal docstrings** — one line stating what the function returns/does, only
@@ -396,12 +451,21 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   it (that belongs in the commit message, not the code)
 - **`console.print()`** for structured step output (headers, tips, done messages) via `grit/utils/output.py`
 - **Assembly type detection** — `_detect_assembly_type(yaml_data)` maps YAML keys to `(assembly_type, hap1_prefix, hap2_prefix)`: `hap1/hap2`, `primary/alternate`. A YAML with `paternal`/`maternal` keys is recognised but not supported: it raises `UnsupportedAssemblyTypeError` (`grit/core/context.py`, a `click.ClickException`) at context build with a clear message, rather than the generic "Cannot detect assembly type" `ValueError` an unrecognised key set gets, or silently mishandling a trio assembly. The `paternal`/`maternal` branches still present elsewhere (`helpers.py`'s `_PTA_ALIASES`, `is_single_hap`, a few step files) are dead code that can never be reached while detection rejects those keys — real trio support needs both sides done together.
+  Haplotypes beyond hap2 are never YAML keys (a `hap3:` key raises
+  `UnsupportedAssemblyTypeError`): they come from `HAPn` tags painted in PretextView,
+  which pretext-to-asm splits into `{tol_id}.hapN.*` files, and the tag number is the
+  published number. `curated_haps(ctx)` (`grit/utils/helpers.py`) lists hap1 (+hap2)
+  plus each `hapN_fa` that `collect_outputs()` finds in the latest settled
+  pretext_to_asm run dir — `{hapN}` specs expand to one key per painted haplotype —
+  and is used by finalize-qc, pp and `grit status`. Filters for "unprefixed" files use
+  the `_HAP_TOKEN` (`\.hap\d+\.`) regex, so a hap3 file never passes as hap1's.
 - **Canonical FASTA priority** — `find_canonical_fa`/`find_canonical_chr_list`/`find_canonical_haplotigs`/`find_canonical_map`
   (`grit/utils/helpers.py`) resolve "the current canonical assembly" per haplotype from a single flat,
   mtime-ordered pool of tracker steps (`pretext_to_asm`, `microchromosome_combine`,
   `blast_contaminants`, `rename_and_orient[_hap2]`, `pretext_to_asm_recurate[_hap2]` — each `_hap2`
   step only in hap2's pool and its unsuffixed twin only in hap1's, via `_rename_and_orient_step_name()`
-  / `_recurate_step_name()`, never by relying on output keys differing) — the freshest
+  / `_recurate_step_name()`, never by relying on output keys differing; both return None for hap3+,
+  whose canonical files come only from `pretext_to_asm`) — the freshest
   existing tracked output wins outright, with a filesystem fallback when nothing is tracked — that
   fallback skips run dirs the tracker marks `untracked` or still `started`
   (`find_latest_dir(..., settled_only=True)`, `_settled_matches()`), so it only ever sees dirs the
@@ -415,7 +479,8 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   a *finished* run competes: `_step_output` asks for
   `latest_run_dir(step, include_started=False)`, because a `started` run is a bsub job that may still
   be writing the file (report 06 T3); the default `include_started=True` stays for callers that need
-  to see in-flight runs (resubmit guards, `untrack`, `cleanup`). See
+  to see in-flight runs (resubmit guards, `untrack`); `cleanup` keeps the same finished run
+  `_step_output` reads. See
   `docs/recuration-canonical-priority.md` for the full curator-facing decision path and a flowchart — read
   it before touching any of these four functions or the recurate step. `grit status -t`'s step-history
   table surfaces this per row via a "Canonical" column showing per-type codes (`fa`/`hap`/`chr`/`map`), with a
@@ -426,8 +491,9 @@ storage-format decision (`CORR-02`), not something to improvise per call site.
   column can't disagree with the canonical-files table above it (that re-glob matches a canonical file
   anywhere under the run dir, since `hic_remapping` writes its map into a `pretext_maps_processed/`
   subdir rather than the run dir itself). `find_canonical_map` is the odd one out in that pool: its
-  pool is a single step per haplotype (`hic_remapping` / `hic_remapping_hap2`) and it resolves each
-  haplotype only from that haplotype's own step and output key (`hap{1,2}_normal_pretext`) — no alias
+  pool is a single step per haplotype (`hic_remapping` / `hic_remapping_hap{N}`, via `hap_number()`)
+  and it resolves each haplotype only from that haplotype's own step and output key
+  (`hap{N}_normal_pretext`) — no alias
   or no-prefix fallback, because handing hap1's file back for hap2 here means publishing the wrong
   haplotype's Hi-C map to NFS. Only `*normal.pretext` is canonical; the `hr.pretext` beside it is the
   curation input and stays on the farm, and `setup`'s staged draft map never counts. Its consumers are
@@ -520,3 +586,9 @@ ruff check . && ruff format .
 ```
 
 Tests use `mock_ctx` fixture (from `tests/conftest.py`) — builds `CurationContext` from fixture YAML files in `tests/fixtures/`, no Jira or filesystem access. Functions calling `subprocess` / `bsub` are mocked; tested via call inspection.
+
+**Branches and worktrees:** work happens on `dev`; `main` only gets release PRs
+and lags behind. Every feature branch and every worktree (including an agent's
+`isolation: "worktree"`) starts from `dev`, never from `main` — check with
+`git merge-base HEAD dev` and run `git rebase dev` first if it isn't. Merge back
+into `dev` with `--no-ff`.

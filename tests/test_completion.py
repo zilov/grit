@@ -111,3 +111,35 @@ def test_init_offers_completion_when_config_exists(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["init"], input="y\n")
     assert "already exists" in result.output
     assert init.COMPLETION_SNIPPET in (tmp_path / ".bashrc").read_text()
+
+
+def test_init_skips_completion_prompt_when_already_in_bashrc(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bashrc").write_text(init.COMPLETION_SNIPPET)
+    config = tmp_path / "cfg.yaml"
+    config.write_text("x: 1")
+    monkeypatch.setattr(init, "DEFAULT_CONFIG_PATH", config)
+    result = CliRunner().invoke(cli, ["init"])
+    assert "bashrc" not in result.output
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "grit find-reference --local ",
+        "grit fastga -r ",
+        "grit busco-synteny --reference ",
+        "grit blast-target --headers ",
+    ],
+)
+def test_path_options_complete_files(reg_dir, words):
+    result = CliRunner().invoke(
+        cli,
+        env={
+            "_GRIT_COMPLETE": "bash_complete",
+            "COMP_WORDS": words,
+            "COMP_CWORD": str(len(words.split())),
+        },
+        prog_name="grit",
+    )
+    assert result.output.split() == ["file,"]

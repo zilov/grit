@@ -38,6 +38,41 @@ def refuse_hap2_on_single_hap(ctx: CurationContext) -> None:
         )
 
 
+# a haplotype token in a pretext-to-asm file name ("{tol_id}.hap3.1.primary.curated.fa")
+_HAP_TOKEN = re.compile(r"\.hap\d+\.")
+
+
+def extra_hap_number(hap_prefix: str) -> int | None:
+    """N for a painted ``hapN`` haplotype beyond hap2 (N >= 3), else None."""
+    m = re.fullmatch(r"hap(\d+)", hap_prefix)
+    return int(m[1]) if m and int(m[1]) >= 3 else None
+
+
+def hap_number(ctx: CurationContext, hap_prefix: str) -> int:
+    """Haplotype number of *hap_prefix*: N for ``hapN`` (N >= 3), else 2 for hap2_prefix, else 1."""
+    return extra_hap_number(hap_prefix) or (2 if hap_prefix == ctx.hap2_prefix else 1)
+
+
+def hap_prefix_for(ctx: CurationContext, n: int) -> str:
+    """Prefix of haplotype number *n*: the YAML's hap1/hap2 prefix, else ``hapN``."""
+    return {1: ctx.hap1_prefix, 2: ctx.hap2_prefix}.get(n, f"hap{n}")
+
+
+def hic_step(n: int) -> str:
+    """Tracker step name of haplotype *n*'s hic-remapping runs."""
+    return "hic_remapping" if n == 1 else f"hic_remapping_hap{n}"
+
+
+def curated_haps(ctx: CurationContext) -> list[str]:
+    """Haplotypes to publish: hap1 (+hap2), plus each hapN (N >= 3) pretext-to-asm wrote."""
+    if is_single_hap(ctx):
+        return [ctx.hap1_prefix]
+    pta_dir = find_latest_dir(ctx, "pretext_to_asm", settled_only=True)
+    outputs = collect_outputs(_get_step_specs("pretext_to_asm"), pta_dir, ctx.tol_id)
+    extra = {extra_hap_number(k[: -len("_fa")]) for k in outputs if k.endswith("_fa")}
+    return [ctx.hap1_prefix, ctx.hap2_prefix] + [f"hap{n}" for n in sorted(extra - {None})]
+
+
 def require_workdir(ctx: CurationContext) -> None:
     """
     Abort with a helpful message if ctx.workdir does not exist on disk.
@@ -156,6 +191,10 @@ def _submit_bsub(
     *epilogue_cmd*: when provided, appended as ``-Ep '...'`` so LSF runs it
     after the job completes. Typically used to call ``grit _state-update``.
     """
+    mask = os.umask(0)
+    os.umask(mask)
+    if mask == 0o002:  # `--user` sets it: the job's files must stay group-writable
+        inner_cmd = f"umask 002 && {inner_cmd}"
     epilogue_part = f" -Ep {shlex.quote(epilogue_cmd)}" if epilogue_cmd else ""
     bsub_cmd = f'bsub{epilogue_part} {bsub_opts} "{inner_cmd}"'
     output = _run(bsub_cmd, print_only)
@@ -456,9 +495,7 @@ def find_curated_fa(ctx: "CurationContext", hap_prefix: str) -> Path:
         matches = [
             f
             for f in glob.glob(str(pta_dir / f"{ctx.tol_id}.*.primary.curated.fa"))
-            if not any(kw in f for kw in _HAPLOTIG_KEYWORDS)
-            and "hap1" not in Path(f).name
-            and "hap2" not in Path(f).name
+            if not any(kw in f for kw in _HAPLOTIG_KEYWORDS) and not _HAP_TOKEN.search(Path(f).name)
         ]
 
     if not matches:
@@ -468,8 +505,10 @@ def find_curated_fa(ctx: "CurationContext", hap_prefix: str) -> Path:
     return Path(sorted(matches)[-1])
 
 
-def _recurate_step_name(ctx: "CurationContext", hap_prefix: str) -> str:
-    """Tracker step name recording this haplotype's pretext-to-asm-recurate run."""
+def _recurate_step_name(ctx: "CurationContext", hap_prefix: str) -> str | None:
+    """Tracker step name recording this haplotype's pretext-to-asm-recurate run (None for hap3+)."""
+    if extra_hap_number(hap_prefix):
+        return None
     if hap_prefix == ctx.hap2_prefix:
         return "pretext_to_asm_recurate_hap2"
     return "pretext_to_asm_recurate"
@@ -483,8 +522,10 @@ def _stat(path: Path) -> os.stat_result | None:
         return None
 
 
-def _rename_and_orient_step_name(ctx: "CurationContext", hap_prefix: str) -> str:
-    """Tracker step name recording this haplotype's rename-and-orient run."""
+def _rename_and_orient_step_name(ctx: "CurationContext", hap_prefix: str) -> str | None:
+    """Tracker step name recording this haplotype's rename-and-orient run (None for hap3+)."""
+    if extra_hap_number(hap_prefix):
+        return None
     if hap_prefix == ctx.hap2_prefix:
         return "rename_and_orient_hap2"
     return "rename_and_orient"
@@ -530,7 +571,7 @@ def _step_output(
 
 def _latest_tracked_output(
     ctx: "CurationContext",
-    steps: list[str],
+    steps: list[str | None],
     key_variants: list[str],
     hap_prefix: str,
 ) -> Path | None:
@@ -544,6 +585,8 @@ def _latest_tracked_output(
         return None
     best: tuple[float, int, Path] | None = None  # (mtime, -priority_index, path)
     for idx, step in enumerate(steps):
+        if step is None:
+            continue
         p = _step_output(ctx, step, key_variants, hap_prefix)
         st = _stat(p) if p else None
         if st is not None:
@@ -654,8 +697,7 @@ def find_canonical_haplotigs(ctx: "CurationContext", hap_prefix: str) -> Path:
             combined = [
                 m
                 for m in glob.glob(str(directory / pattern))
-                if "hap1" not in Path(m).name
-                and "hap2" not in Path(m).name
+                if not _HAP_TOKEN.search(Path(m).name)
                 and ctx.hap1_prefix not in Path(m).name
                 and ctx.hap2_prefix not in Path(m).name
                 and (not non_empty or ((st := _stat(Path(m))) and st.st_size))
@@ -775,7 +817,7 @@ def find_canonical_chr_list(ctx: "CurationContext", hap_prefix: str) -> Path:
         matches = [
             f
             for f in glob.glob(str(pta_dir / f"{ctx.tol_id}.*.primary.chromosome.list.csv"))
-            if "hap1" not in Path(f).name and "hap2" not in Path(f).name
+            if not _HAP_TOKEN.search(Path(f).name)
         ]
     if not matches:
         raise FileNotFoundError(
@@ -790,7 +832,7 @@ def find_canonical_map(ctx: "CurationContext", hap_prefix: str) -> Path:
 
     Resolution order:
       1. This haplotype's hic-remapping tracker output (``hic_remapping`` for
-         hap1, ``hic_remapping_hap2`` for hap2), which skips untracked runs and
+         hap1, ``hic_remapping_hap{N}`` for hapN), which skips untracked runs and
          re-globs the run dir when the outputs were recorded incompletely.
       2. Filesystem glob across that step's run dirs, newest mtime winning.
 
@@ -801,9 +843,9 @@ def find_canonical_map(ctx: "CurationContext", hap_prefix: str) -> Path:
     Raises FileNotFoundError if nothing is found.
     """
     _refuse_missing_hap2(ctx, hap_prefix, "Pretext map")
-    is_hap2 = hap_prefix == ctx.hap2_prefix
-    step = "hic_remapping_hap2" if is_hap2 else "hic_remapping"
-    key = "hap2_normal_pretext" if is_hap2 else "hap1_normal_pretext"
+    n = hap_number(ctx, hap_prefix)
+    step = hic_step(n)
+    key = f"hap{n}_normal_pretext"
 
     if ctx.tracker:
         canonical = _latest_tracked_output(ctx, [step], [key], hap_prefix)
@@ -856,7 +898,7 @@ def find_hap_agp(ctx: "CurationContext", hap_prefix: str) -> Path:
         matches = [
             f
             for f in glob.glob(str(pta_dir / f"{ctx.tol_id}.*.primary.curated.agp"))
-            if "hap1" not in Path(f).name and "hap2" not in Path(f).name
+            if not _HAP_TOKEN.search(Path(f).name)
         ]
     if not matches:
         raise FileNotFoundError(
@@ -1040,6 +1082,11 @@ def _clean_species_name(species: str) -> str:
 MULTI_OUTPUT_SEP = "\n"
 
 
+def _excluded(name: str, excludes: list) -> bool:
+    """True when *name* contains an excluded substring or matches an excluded regex."""
+    return any(e.search(name) if isinstance(e, re.Pattern) else e in name for e in excludes)
+
+
 def collect_outputs(
     specs: list[tuple[str, str, list[str]] | tuple[str, str, list[str], bool]],
     run_dir: Path,
@@ -1062,8 +1109,14 @@ def collect_outputs(
         multi = spec[3] if len(spec) > 3 else False
         if key in outputs:  # already found via earlier spec (fallback skip)
             continue
-        glob_pattern = pattern.format(tol_id=tol_id, hap1=hap1, hap2=hap2)
-        matches = [f for f in run_dir.glob(glob_pattern) if not any(e in f.name for e in excludes)]
+        glob_pattern = pattern.format(tol_id=tol_id, hap1=hap1, hap2=hap2, hapN="hap*")
+        matches = [f for f in run_dir.glob(glob_pattern) if not _excluded(f.name, excludes)]
+        if "{hapN}" in pattern:  # one key per painted hapN (N >= 3), e.g. hapN_fa → hap3_fa
+            for f in sorted(matches):
+                n = extra_hap_number(m[0].strip(".")) if (m := _HAP_TOKEN.search(f.name)) else None
+                if n:
+                    outputs[key.replace("hapN", f"hap{n}")] = str(f)
+            continue
         if not matches:
             continue
         if multi:
@@ -1095,7 +1148,7 @@ def write_fake_outputs(
     for spec in _get_step_specs(step):
         key, pattern, _excludes = spec[0], spec[1], spec[2]
         multi = spec[3] if len(spec) > 3 else False
-        if key in outputs:  # already written via earlier spec (fallback skip)
+        if key in outputs or "{hapN}" in pattern:  # fallback skip; hapN is never faked
             continue
         data = content.get(key, b">fake\nACGT\n") if content else b">fake\nACGT\n"
         tokens = ["1", "2"] if multi else ["1"]
@@ -1124,7 +1177,6 @@ def _get_step_specs(step: str) -> list[tuple[str, str, list[str]]]:
         "rename_and_orient": ("grit.steps.optional.rename_and_orient", "_OUTPUT_SPECS"),
         "rename_and_orient_hap2": ("grit.steps.optional.rename_and_orient", "_OUTPUT_SPECS_HAP2"),
         "hic_remapping": ("grit.steps.post_curation.hic_remapping", "_OUTPUT_SPECS"),
-        "hic_remapping_hap2": ("grit.steps.post_curation.hic_remapping", "_OUTPUT_SPECS_HAP2"),
         "fastga": ("grit.steps.optional.fastga", "_OUTPUT_SPECS"),
         "fastga_stats": ("grit.steps.optional.fastga", "_OUTPUT_SPECS_STATS"),
         "busco_curated": ("grit.steps.optional.busco_curated", "_OUTPUT_SPECS"),
@@ -1148,6 +1200,10 @@ def _get_step_specs(step: str) -> list[tuple[str, str, list[str]]]:
             "_OUTPUT_SPECS",
         ),
     }
+    if m := re.fullmatch(r"hic_remapping_hap(\d+)", step):
+        from grit.steps.post_curation.hic_remapping import _output_specs
+
+        return _output_specs(int(m[1]))
     if step not in _MAP:
         return []
     mod_path, attr = _MAP[step]

@@ -233,6 +233,7 @@ def find_closest_reference(
     "--local",
     "-l",
     "local_path",
+    type=click.Path(),
     default=None,
     help="Path to a local reference FASTA (.fa/.fna, optionally .gz) — "
     "skips the NCBI download and preps this file instead.",

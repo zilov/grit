@@ -73,10 +73,10 @@ def _copy_untagged_agp_into_workdir(ticket: str) -> None:
     _write_placeholder_agp(ticket, x_tagged=False)
 
 
-def _copy_recurate_agp_into_workdir(ticket: str) -> None:
-    """Write hap1's recurate AGP into the workdir's recurate/ dir."""
+def _copy_recurate_agp_into_workdir(ticket: str, hap: str = "hap1") -> None:
+    """Write *hap*'s recurate AGP into the workdir's recurate/ dir."""
     _write_placeholder_agp(
-        ticket, x_tagged=True, name=f"recurate/{_tol_id(ticket)}.hap1.recurate.agp"
+        ticket, x_tagged=True, name=f"recurate/{_tol_id(ticket)}.{hap}.recurate.agp"
     )
 
 
@@ -176,7 +176,11 @@ _TUTORIAL_0 = Scenario(
                 "couldn't. Most of the tickets we get carry both haplotypes in one map "
                 "(combine_for_curation in Jira). A YAML file in the species directory "
                 "records where the reads, the assembly files and the other metadata "
-                "are, and the Jira ticket carries a copy of it."
+                "are, and the Jira ticket carries a copy of it.\n\n"
+                "A polyploid can come out of curation with more haplotypes than the "
+                "YAML names: pretext-to-asm writes one per HAPn tag you paint in "
+                "PretextView (hap3, hap4, …), and finalize-qc copies them all into the "
+                "curated directory at the end."
             ),
         ),
         _read(
@@ -215,13 +219,13 @@ _TUTORIAL_0 = Scenario(
                 "grit takes everything it needs from the ticket's YAML: assembly files, "
                 "reads, assembly type. So the ticket ID is all you ever pass it. A "
                 "curation starts like this:\n\n"
-                "  grit setup -t RC-1234           creates the ticket's workdir on the farm\n"
-                "  grit pretext-to-asm -t RC-1234  builds the curated FASTA from your AGP\n"
-                "  grit hic-remapping -t RC-1234   submits the Hi-C remapping job\n\n"
+                "  grit setup -t RC-2345           creates the ticket's workdir on the farm\n"
+                "  grit pretext-to-asm -t RC-2345  builds the curated FASTA from your AGP\n"
+                "  grit hic-remapping -t RC-2345   submits the Hi-C remapping job\n\n"
                 "Most steps submit an LSF job and return straight away. grit records "
                 "every run of every step (started, success or failed), and you can "
                 "check where a ticket stands at any time with:\n\n"
-                "  grit status -t RC-1234\n\n"
+                "  grit status -t RC-2345\n\n"
                 "Every command also takes --help to list its options."
             ),
         ),
@@ -705,10 +709,11 @@ _TUTORIAL_4 = Scenario(
         _read(
             "The case",
             (
-                "You curate and remap hap1 as usual. Then more fixes turn out to be needed on"
-                " hap1 (typically after QC feedback), and instead of continuing to curate in"
-                " the original map you make them directly in the remapped map from the first "
-                "round, and recurate hap1 on top of the current assembly."
+                "You curate both haplotypes and remap them as usual. Then more fixes turn out"
+                " to be needed (typically after QC feedback), and instead of continuing to"
+                " curate in the original map you make them directly in the remapped maps from"
+                " the first round: you recurate hap1 on top of the current assembly, then"
+                " hap2 the same way from its own map."
             ),
         ),
         Lesson(
@@ -725,11 +730,18 @@ _TUTORIAL_4 = Scenario(
                 "shortcut for the usual first-round chain, ending with a fresh Pretext "
                 "map ready for a second look."
             ),
-            task="Run the first post-curation round.",
+            task="Run the first post-curation round, remapping both haplotypes.",
             command="post-curation",
+            args=["--hap2"],
+            flag_hints={
+                "--hap2": (
+                    "post-curation --hap2 remaps hap1 and hap2 — each recurate round "
+                    "starts from that haplotype's remapped map."
+                )
+            },
             check=(
-                "hap1's remapped map in Canonical files, and the scp tip to download it. "
-                "That map is what you curate in the second round"
+                "both remapped maps in Canonical files, and the scp tips to download them. "
+                "Those maps are what you curate in the second round"
             ),
         ),
         _read(
@@ -772,6 +784,38 @@ _TUTORIAL_4 = Scenario(
             check=(
                 "hap1's assembly FA and chr list in Canonical files now point into "
                 "pretext_to_asm_recurate/, and its map into a new hic_remapping/ run"
+            ),
+        ),
+        Lesson(
+            title="Copy hap2's recurate AGP into workdir/recurate/",
+            why=(
+                "Same for hap2: curate its remapped map, export the AGP and scp it into "
+                "recurate/ — any name matching <tol_id>*hap2*.agp* works, so it sits "
+                "beside hap1's without being mistaken for it.\n"
+                "Press Enter and the tutorial puts it there for you."
+            ),
+            task="",
+            command="",
+            manual_action=lambda ticket: _copy_recurate_agp_into_workdir(ticket, "hap2"),
+        ),
+        Lesson(
+            title="post-curation-recurate --hap2 — the second haplotype",
+            why=(
+                "Each haplotype is recurated from its own AGP, so here --hap2 means hap2 "
+                "instead of hap1 — hap1's recurated files stay as they are."
+            ),
+            task="Recurate hap2's remapped map.",
+            command="post-curation-recurate",
+            args=["--hap2"],
+            flag_hints={
+                "--hap2": (
+                    "post-curation-recurate --hap2 recurates hap2 (instead of hap1) from "
+                    "its own AGP."
+                )
+            },
+            check=(
+                "hap2's files now point into pretext_to_asm_recurate_hap2/ and "
+                "hic_remapping_hap2/, while hap1's still point into pretext_to_asm_recurate/"
             ),
         ),
         Lesson(
