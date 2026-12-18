@@ -82,8 +82,8 @@ flight, or whose canonical map is newer than its canonical FASTA — the map was
 built from the current assembly, so remapping it again would change nothing.
 After recurating only hap2, `hic-remapping --hap2` therefore remaps just hap2.
 
-A `primary`/`alternate` ticket has no second haplotype: `hic-remapping --hap2`
-and `rename-and-orient --hap2` refuse to run, and every resolver answers "not
+A `primary`/`alternate` ticket has no second haplotype: `hic-remapping --hap2`,
+`rename-and-orient --hap2` and the recurate commands' `--hap2` refuse to run, and every resolver answers "not
 found" for `alternate` rather than handing back the primary's files.
 
 ## User path

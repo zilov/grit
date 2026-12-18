@@ -31,6 +31,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A YAML with haplotype keys beyond `hap2` (`hap3:` …) is refused at context build (`UnsupportedAssemblyTypeError`).
 - `hic-remapping` resolves the input FASTA before recording the run, so a haplotype with no FASTA no longer leaves a `started` record behind.
 - Usage examples (README, `docs/examples.md`, `grit init`'s closing hint, tutorial 0) use ticket `RC-2345` instead of `RC-1234`, which fails `grit setup` on its draft haplotigs header.
+- hap2 recuration is ready for real use: checked end to end against the file names pretext-to-asm really writes for a hap2 map (`{tol_id}.hap2.*`); it reads hap2's own AGP and FASTA, its outputs become hap2's canonical files only, and hic-remapping and finalize-qc pick them up. Tutorial 4 recurates hap2 after hap1, and the `grit status` recuration tip mentions `--hap2`.
 
 ### Fixed
 
@@ -38,6 +39,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **B chromosomes are no longer counted as autosomes**: the Curation Results panel (`grit status`, end of finalize-qc) shows them on their own line, `B chromosomes: B1B2B3`, the format the Jira form takes. RC-5574 had read 22 autosomes for 18 plus B1–B4.
 - A `hap3` pretext-to-asm file could pass the "no haplotype token" filters and be picked up as hap1's (or a single-hap ticket's) FASTA, chromosome list or AGP.
 - `finalize-qc` warns, naming both files, when a haplotype's Hi-C map is older than its canonical FASTA (RC-4924 published a hap1 map built from an older assembly); it still copies the map.
+- `pretext-to-asm-recurate --hap2` / `post-curation-recurate --hap2` on a single-haplotype (primary) ticket now stop with a usage error before anything is tracked; under `--dry-run` they used to record a fake `alternate` recurate run as a success, and for real they crashed with a traceback.
 
 ## [0.6.4] - 2026-11-17
 
