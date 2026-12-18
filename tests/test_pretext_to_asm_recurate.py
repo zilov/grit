@@ -443,3 +443,58 @@ def test_chained_dry_run_forward_chain_from_recurate(mock_ctx, tmp_path):
     assert blast_output != recurate_output
     os.utime(blast_output, (3000, 3000))
     assert find_canonical_fa(mock_ctx, "hap1") == blast_output
+
+
+def test_hap2_on_single_hap_refused_before_anything_is_tracked(mock_ctx_primary, tmp_path):
+    """--hap2 on a primary ticket is a UsageError, not a fabricated 'alternate' run."""
+    import rich_click as click
+
+    tracker = _tracker(tmp_path, mock_ctx_primary)
+    mock_ctx_primary.workdir = tmp_path
+    mock_ctx_primary.dry_run = True
+
+    with pytest.raises(click.UsageError):
+        run_pretext_to_asm_recurate(
+            mock_ctx_primary, mock_ctx_primary.hap2_prefix, "pretext_to_asm_recurate_hap2"
+        )
+    assert tracker.history("pretext_to_asm_recurate_hap2") == []
+
+
+def test_hap2_real_naming_resolves_for_hap2_only(mock_ctx, tmp_path):
+    """Real pretext-to-asm names a hap2 recurate run's files hap2.*; they become hap2's alone."""
+    from grit.steps.post_curation.pretext_to_asm import _OUTPUT_SPECS
+    from grit.utils.helpers import (
+        collect_outputs,
+        find_canonical_chr_list,
+        find_canonical_fa,
+        find_canonical_haplotigs,
+    )
+
+    tracker = _tracker(tmp_path, mock_ctx)
+    mock_ctx.workdir = tmp_path
+    t = mock_ctx.tol_id
+    pta = tracker.start("pretext_to_asm", mock_ctx.ticket_id, t)
+    for hap in ("hap1", "hap2"):
+        for suffix in ("primary.curated.fa", "primary.chromosome.list.csv"):
+            _write(pta / f"{t}.{hap}.1.{suffix}")
+        _write(pta / f"{t}.{hap}.1.all_haplotigs.curated.fa", f">{hap}_old\nA\n")
+    outputs = collect_outputs(_OUTPUT_SPECS, pta, t, hap1="hap1", hap2="hap2")
+    tracker.finish("pretext_to_asm", pta, "success", outputs=outputs)
+    _write(tmp_path / "recurate" / f"{t}.hap2_remapped.pretext.agp_1", "x\tx\n")
+
+    def _pta(cmd, print_only, **kwargs):
+        assert f"-a {pta / f'{t}.hap2.1.primary.curated.fa'}" in cmd
+        run_dir = Path(cmd.split("-o ")[1].split()[0]).parent
+        _write(run_dir / f"{t}.hap2.1.primary.curated.fa", ">SUPER_1_HAP2\nA\n")
+        _write(run_dir / f"{t}.hap2.1.primary.chromosome.list.csv", "SUPER_1_HAP2,1,yes\n")
+        _write(run_dir / f"{t}.1.haplotigs.fa", ">hap2_new\nA\n")
+        return ""
+
+    with patch("grit.steps.post_curation.pretext_to_asm._run", side_effect=_pta):
+        run_dir = run_pretext_to_asm_recurate(mock_ctx, "hap2", "pretext_to_asm_recurate_hap2")
+
+    assert find_canonical_fa(mock_ctx, "hap2").parent == run_dir
+    assert find_canonical_chr_list(mock_ctx, "hap2").parent == run_dir
+    assert find_canonical_haplotigs(mock_ctx, "hap2").read_text() == ">hap2_old\nA\n>hap2_new\nA\n"
+    for resolve in (find_canonical_fa, find_canonical_chr_list, find_canonical_haplotigs):
+        assert resolve(mock_ctx, "hap1").parent == pta

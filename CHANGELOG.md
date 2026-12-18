@@ -6,6 +6,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `pretext-to-asm-recurate --hap2` / `post-curation-recurate --hap2` on a single-haplotype (primary) ticket now stop with a usage error before anything is tracked; under `--dry-run` they used to record a fake `alternate` recurate run as a success, and for real they crashed with a traceback.
+
+### Changed
+
+- hap2 recuration is ready for real use: checked end to end against the file names pretext-to-asm really writes for a hap2 map (`{tol_id}.hap2.*`); it reads hap2's own AGP and FASTA, its outputs become hap2's canonical files only, and hic-remapping and finalize-qc pick them up. Tutorial 4 recurates hap2 after hap1, and the `grit status` recuration tip mentions `--hap2`.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

@@ -298,3 +298,16 @@ Closed items moved from `TODO/tiny.md`, oldest first.
 - [x] **Tab completes paths** — `find-reference --local`, `fastga`/`busco-synteny
   --reference` and `blast-target --headers` were plain text options, so bash
   completion offered nothing; they are `click.Path()` now.
+
+- [x] **Recuration for hap2** — `pretext-to-asm-recurate --hap2` /
+  `post-curation-recurate --hap2` were recorded as not ready for real use. Traced
+  end to end against the names pretext-to-asm really writes for a hap2 map
+  (`{tol_id}.hap2.1.primary.curated.fa` / `.chromosome.list.csv`, unprefixed
+  `{tol_id}.1.haplotigs.fa`): it picks hap2's own AGP (`recurate/{tol_id}*hap2*.agp*`)
+  and canonical FASTA, tracks under `pretext_to_asm_recurate_hap2`, merges hap2's
+  own haplotigs, its outputs become canonical for hap2 only, and hic-remapping
+  (`--hap 2`) and finalize-qc use them. The one bug: on a single-hap ticket
+  `--hap2` was not refused — `--dry-run` recorded a fake `alternate` run as success
+  and the real path crashed in `find_canonical_fa`; it now raises `UsageError` via
+  `refuse_hap2_on_single_hap()` first. Tutorial 4 recurates hap2 again and the
+  status recuration tip mentions `--hap2`.

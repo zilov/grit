@@ -141,8 +141,8 @@ Six scenarios, in `SCENARIOS` (`grit/core/tutorial_lessons.py`), selected with
 - `canonical-changes` (hard) — tutorial 3: `microchromosome-second-shot` +
   `microchromosome-combine`, `blast-contaminants`, `find-reference --local`,
   `rename-and-orient`.
-- `recurate` (medium) — tutorial 4: `post-curation` then
-  `post-curation-recurate` for hap1 (hap2 recuration is not supported yet).
+- `recurate` (medium) — tutorial 4: `post-curation --hap2` then
+  `post-curation-recurate` for hap1 and `post-curation-recurate --hap2` for hap2.
 - `other` (medium) — tutorial 5: `sex-matcher`, `blast-contaminants --untracked`,
   a `rename-and-orient` run that comes out wrong, `grit untrack -r <id>` (the ID
   read off `grit status`) for each haplotype's run to back it out, then a corrected `rename-and-orient --mapping-table` redo.
@@ -390,8 +390,9 @@ the registry from compute nodes again, that needs a lock (`TODO/done/63_registry
   `FileNotFoundError` for `ctx.hap2_prefix` on a single-hap ticket via
   `_refuse_missing_hap2()` — their alias/no-prefix fallbacks would otherwise
   hand back hap1's file as `alternate`'s — and `refuse_hap2_on_single_hap()`
-  makes `hic-remapping --hap2` / `rename-and-orient --hap2` a `UsageError`
-  before anything is started or submitted.
+  makes `hic-remapping --hap2` / `rename-and-orient --hap2` /
+  `pretext-to-asm-recurate --hap2` (so `post-curation-recurate --hap2`) a
+  `UsageError` before anything is started or submitted.
 - **`--hap2` means hap1 *and* hap2** on `hic-remapping`, `post-curation` and
   `rename-and-orient` (without it, hap1 only). On `rename-and-orient` without
   `--mapping-table`, hap2 needs hap1's mapping table, so `--hap2` reuses the table of
