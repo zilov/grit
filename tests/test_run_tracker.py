@@ -4,6 +4,7 @@ import pytest
 
 from grit.core.registry import RegistryManager
 from grit.core.run_tracker import RunTracker
+from tests.conftest import steps_of
 
 
 @pytest.fixture
@@ -84,13 +85,22 @@ def test_latest_run_dir_returns_none_when_no_history(tracker):
     assert result is None
 
 
-def test_record_job_patches_started_entry(tracker):
+def test_record_job_appends_a_started_record(tracker):
     run_dir = tracker.start("sex_matcher", "RC-1234", "sDipInt39")
     tracker.record_job("sex_matcher", run_dir, "99999")
 
     records = tracker.history("sex_matcher")
-    started = next(r for r in records if r["status"] == "started")
-    assert started["job_id"] == "99999"
+    assert [r["status"] for r in records] == ["started", "started"]
+    assert records[-1]["job_id"] == "99999"
+    assert records[-1]["cluster"] == records[0]["cluster"]
+    assert [r["job_id"] for r in tracker.pending_jobs()] == ["99999"]
+
+
+def test_record_job_on_an_untracked_run_does_not_restart_it(tracker):
+    run_dir = tracker.start("busco_curated", "RC-1234", "sDipInt39", untracked=True)
+    tracker.record_job("busco_curated", run_dir, "99999")
+
+    assert [r["status"] for r in tracker.history()] == ["untracked"]
 
 
 def test_pending_jobs_returns_started_with_job_id(tracker):
@@ -118,7 +128,7 @@ def test_print_only_does_not_write_history(tmp_path, reg):
     tracker = RunTracker(tmp_path, print_only=True, registry=reg)
     run_dir = tracker.start("pretext_to_asm", "RC-1234", "sDipInt39")
     assert not run_dir.exists()
-    assert reg.get_steps(tmp_path) == []
+    assert steps_of(tmp_path) == []
 
 
 def test_verify_outputs_ok(tracker):
@@ -236,32 +246,6 @@ def test_untrack_undo(tracker):
     tracker.finish("pretext_to_asm", r1, "success", outputs={"fa": "/path/to/r1.fa"})
     assert tracker.latest_run_dir("pretext_to_asm") == r1
     assert tracker.get_output("pretext_to_asm", "fa") == "/path/to/r1.fa"
-
-
-def test_history_reads_from_registry(tmp_path, reg):
-    """RunTracker.history() is a pure view over RegistryManager.get_steps()."""
-    workdir = tmp_path / "workdir"
-    workdir.mkdir()
-    reg.add_ticket("RC-9999", "xbTest1", "species", workdir)
-    reg.append_step(
-        workdir,
-        {
-            "step": "pretext_to_asm",
-            "timestamp": "2026-07-01T10_00_00",
-            "status": "success",
-            "run_dir": str(workdir / "pretext_to_asm" / "2026-07-01T10_00_00"),
-            "job_id": None,
-        },
-    )
-
-    tracker = RunTracker(workdir, registry=reg)
-
-    steps = tracker.history("pretext_to_asm")
-    assert len(steps) == 1
-    assert steps[0]["status"] == "success"
-
-    all_steps = tracker.history()
-    assert len(all_steps) == 1
 
 
 def test_verify_outputs_hic_remapping_hap3_uses_the_hap2_manifest(tracker):

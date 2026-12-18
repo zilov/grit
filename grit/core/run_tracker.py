@@ -6,29 +6,95 @@ Storage layout:
         <step>/
             <ISO-timestamp>/    ← run_dir for repeatable steps
         .grit/
+            runs.jsonl          ← step history, one JSON record per line
             <step>/
                 <timestamp>.log ← per-run stdout/stderr capture
 
-Step history itself lives in the global registry (RegistryManager,
-~/.grit/grit_registry.json) — RunTracker is a workdir-scoped view over it, not
-a separate store. Non-repeatable steps (setup, haplotig_files, …) still log
-history the same way; their output files stay in workdir/ or the parent
-step's run_dir.
+Step history is append-only: every record is one ``write()`` of a whole line
+with ``O_APPEND``, which lustre serialises across clients, so bsub epilogues on
+compute nodes and the curator on the login node never need a lock. Once a
+ticket is done its history is archived to ``~/.grit/history/<ticket>.jsonl``
+and read from there when the workdir is gone. Non-repeatable steps (setup,
+haplotig_files, …) still log history the same way; their output files stay in
+workdir/ or the parent step's run_dir.
 """
 
 from __future__ import annotations
 
+import getpass
 import hashlib
+import json
 import logging
+import os
 import re
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import click
 
 if TYPE_CHECKING:
     from grit.core.registry import RegistryManager
 
 log = logging.getLogger(__name__)
+
+RUNS_FILE = "runs.jsonl"
+
+# ponytail: module-level cache, safe only because the file is append-only
+_tail: dict[Path, tuple[int, int, list[dict]]] = {}  # path -> (inode, offset, records)
+
+
+def _parse(line: bytes) -> dict | None:
+    """Return the record on *line*, or None (with a warning) if it isn't JSON."""
+    try:
+        return json.loads(line)
+    except ValueError:
+        log.warning("Skipping unreadable step-history line: %r", line[:200])
+        return None
+
+
+def read_records(path: Path) -> list[dict]:
+    """All complete records in *path*, oldest first; each line is parsed once per process."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return []
+    ino, offset, records = _tail.get(path, (st.st_ino, 0, []))
+    if ino != st.st_ino or st.st_size < offset:  # replaced or truncated: start over
+        offset, records = 0, []
+    if st.st_size > offset:
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            data = fh.read()
+        end = data.rfind(b"\n") + 1  # a line without "\n" is still being written
+        records = records + [r for r in map(_parse, data[:end].splitlines()) if r]
+        offset += end
+    _tail[path] = (st.st_ino, offset, records)
+    return records
+
+
+def append_record(path: Path, record: dict) -> None:
+    """Append *record* to *path* as one line in a single ``write()``; group-writable."""
+    # ponytail: O_APPEND is atomic across clients on lustre only; NFS loses records
+    # (setup --workdir refuses non-lustre). Upgrade path: a file per record.
+    data = (json.dumps(record) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o660)
+    try:
+        os.fchmod(fd, 0o660)  # umask masks the os.open mode
+        if os.write(fd, data) != len(data):
+            raise OSError(f"short write to {path}")
+    finally:
+        os.close(fd)
+
+
+def _grit_version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("grit")
+    except PackageNotFoundError:
+        return "unknown"
 
 
 def run_id(run_dir: str | Path) -> str:
@@ -51,7 +117,7 @@ def _untracked_dirs(records: list[dict]) -> set[str]:
 
 
 class RunTracker:
-    """Workdir-scoped view over the global registry's step history."""
+    """A workdir's step history (``.grit/runs.jsonl``) and its run dirs."""
 
     def __init__(
         self,
@@ -59,9 +125,12 @@ class RunTracker:
         *,
         print_only: bool = False,
         registry: "RegistryManager | None" = None,
+        hap_prefixes: tuple[str, str] | None = None,
     ) -> None:
         self.workdir = workdir
+        self.hap_prefixes = hap_prefixes
         self.grit_dir = workdir / ".grit"
+        self.runs_path = self.grit_dir / RUNS_FILE
         self.print_only = print_only
         self._registry_obj = registry
 
@@ -105,8 +174,7 @@ class RunTracker:
             if create_dir:
                 run_dir.mkdir(parents=True, exist_ok=True)
             status = "untracked" if untracked else "started"
-            self._registry.append_step(
-                self.workdir,
+            self._append(
                 {
                     "step": step,
                     "timestamp": ts,
@@ -116,7 +184,10 @@ class RunTracker:
                     "run_dir": str(run_dir),
                     "job_id": None,
                     "cluster": lsf_cluster(),
-                },
+                    # lets `_state-update` finish a run on a workdir missing from this
+                    # user's registry (`--user`)
+                    **dict(zip(("hap1_prefix", "hap2_prefix"), self.hap_prefixes or ())),
+                }
             )
             log.debug("Run started: step=%s run_dir=%s untracked=%s", step, run_dir, untracked)
 
@@ -162,22 +233,36 @@ class RunTracker:
         if outputs is not None:
             record["outputs"] = outputs
         if not self.print_only:
-            self._registry.append_step(self.workdir, record)
+            self._append(record)
             log.debug("Run finished: step=%s status=%s", step, status)
 
     def record_job(self, step: str, run_dir: Path, job_id: str) -> None:
-        """
-        Update the latest 'started' entry for a bsub step to include the job_id.
-
-        Called immediately after bsub returns the job ID, before the job finishes.
-        """
+        """Append a 'started' record carrying *job_id* for a run that is still 'started'."""
         if self.print_only:
             return
-        self._registry.patch_step_job_id(self.workdir, step, run_dir, job_id)
+        if _latest_statuses(self.history(step)).get(str(run_dir)) != "started":
+            return
+        from grit.utils.helpers import lsf_cluster
+
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H_%M_%S")
+        self._append(
+            {
+                "step": step,
+                "timestamp": ts,
+                "status": "started",
+                "run_dir": str(run_dir),
+                "job_id": job_id,
+                "cluster": lsf_cluster(),
+            }
+        )
 
     def history(self, step: str | None = None) -> list[dict]:
         """Return all step records, optionally filtered by step name."""
-        return self._registry.get_steps(self.workdir, step)
+        self._check_migrated()
+        records = read_records(self.runs_path)
+        if not records and self._ticket:
+            records = read_records(self._registry.archive_path(self._ticket["ticket_id"]))
+        return [r for r in records if step is None or r.get("step") == step]
 
     def latest_run_dir(self, step: str, *, include_started: bool = True) -> Path | None:
         """
@@ -240,9 +325,8 @@ class RunTracker:
         if run_dir is None:
             return False
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H_%M_%S")
-        self._registry.append_step(
-            self.workdir,
-            {"step": step, "timestamp": ts, "status": "untracked", "run_dir": str(run_dir)},
+        self._append(
+            {"step": step, "timestamp": ts, "status": "untracked", "run_dir": str(run_dir)}
         )
         return True
 
@@ -251,8 +335,10 @@ class RunTracker:
 
         Excludes entries where a later terminal entry (success/failed/untracked) already
         exists for the same (step, run_dir) — prevents re-resolving finished jobs
-        on every `grit status` call.
+        on every `grit status` call — and jobs another user submitted: LSF's answer
+        about them isn't evidence, and their own epilogue records the outcome.
         """
+        me = getpass.getuser()
         all_records = self.history()
         terminal = {"success", "failed", "untracked"}
         latest: dict[tuple, str] = {}
@@ -264,6 +350,7 @@ class RunTracker:
             for r in all_records
             if r.get("status") == "started"
             and r.get("job_id")
+            and r.get("user", me) == me
             and latest.get((r.get("step"), r.get("run_dir"))) not in terminal
         ]
 
@@ -319,6 +406,26 @@ class RunTracker:
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
+
+    def _append(self, record: dict) -> None:
+        """Append *record* to this workdir's history, stamped with who ran it and grit's version."""
+        self._check_migrated()
+        if not self.workdir.is_dir():
+            log.warning("No workdir %s; step record not written: %s", self.workdir, record)
+            return
+        self.grit_dir.mkdir(exist_ok=True)
+        append_record(
+            self.runs_path, {**record, "user": getpass.getuser(), "grit_version": _grit_version()}
+        )
+
+    @cached_property
+    def _ticket(self) -> dict | None:
+        return self._registry.find_ticket_by_workdir(self.workdir)
+
+    def _check_migrated(self) -> None:
+        """Raise if this ticket's history still sits in the registry (pre-0.7.0)."""
+        if self._ticket and self._ticket.get("steps"):
+            raise click.ClickException("Run `grit init` once to migrate step history to v0.7.0")
 
     @property
     def _registry(self) -> "RegistryManager":

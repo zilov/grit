@@ -8,6 +8,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **After upgrading, run `grit init` once**: it moves each ticket's step history from the registry into its workdir's `.grit/runs.jsonl` (done tickets also to `~/.grit/history/`), and prints how many tickets moved and the registry size before and after. Running it again changes nothing. Until then, commands stop with "Run `grit init` once to migrate step history to v0.7.0".
+- `--user/-U USERNAME` works on a colleague's ticket in their workdir, without touching any registry. `grit status -t X -U alice` only reads (no bjobs sweep); `grit <step> -t X -U alice` writes tracked runs into her history (warns first, keeps files group-writable with umask 002), and `untrack`/`retrack` take it too. `grit status -t` gets a **By** column once someone other than the owner has run a step. `setup`, `--dry-run` and `done`/`reopen`/`remove`/`cleanup` refuse it. The bjobs sweep now skips jobs another user submitted. See `TODO/done/65_cross_user.md`.
+- `-U` is now optional: a ticket that isn't in your registry and has a workdir under exactly one colleague (`working/<them>_curation/<tol_id>`) is theirs. `grit status -t X` just shows it; a step, `untrack` or `retrack` asks `X is alice's ticket. Write to their history? [y/N]` first, and without a terminal refuses with "add -U alice". Several colleagues' workdirs → pick one with `-U`. `setup` never looks. Use the RC ticket ID, not the ToL ID, for a colleague's ticket. See `TODO/done/69_auto_detect_owner.md`.
+- `grit fork -t X -U alice --workdir PATH` copies her ticket's step history into a new folder of yours, so you can debug on her data while her ticket moves on: canonical files resolve to hers until one of your runs replaces them (in your copy only), finalize-qc copies into `PATH/curated/` instead of the real release and NFS map dirs, and `pp` is refused. Her files are only read.
 - `grit setup --workdir PATH` sets up a ticket in a new directory of your choice (e.g. for training) instead of `working/<user>_curation/<tol_id>`; every later command uses it.
 - More than two curated haplotypes (polyploids, e.g. RC-4924): pretext-to-asm's `hap3`, `hap4`, … files (one per `HAPn` tag painted in PretextView) are now tracked, resolved as canonical, shown by `grit status` and copied by `finalize-qc` (FASTA, haplotigs, chromosome list, and the Hi-C map when there is one). finalize-qc ends with a reminder that QV/BUSCO cover hap1/hap2 only and that Jira *Curated haplotypes* must be set by hand before `grit pp`.
 - `grit fastga` also writes `<prefix>_FastGA.alignments_overview.pdf` next to the PAF (rename-and-orient `--plot-only`, `--min-coverage 0.1`), shown in the `grit status` scp tip. A failed plot only prints a warning; the job still succeeds or fails on FastGA alone.
@@ -16,6 +20,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Step history moved out of `~/.grit/grit_registry.json` into each workdir's `.grit/runs.jsonl` (append-only, one line per record, group-writable), so job epilogues on compute nodes no longer race the curator's commands and lose records. Every record now carries `user` and `grit_version`. `grit done` archives the history to `~/.grit/history/<ticket>.jsonl`, read when the workdir is gone, and records `done_at`. See `TODO/done/68_run_history_in_workdir.md`.
+- `grit setup --workdir` refuses a path that is not on lustre.
 - Requires `rename-and-orient[plots]>=1.4.0` (for `--plot-only`).
 - `grit pp` compares Jira "Chromosome list files" with the number of non-empty curated chromosome lists over every haplotype, not just hap2's.
 - A YAML with haplotype keys beyond `hap2` (`hap3:` …) is refused at context build (`UnsupportedAssemblyTypeError`).
@@ -24,6 +30,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **B chromosomes are no longer counted as autosomes**: the Curation Results panel (`grit status`, end of finalize-qc) shows them on their own line, `B chromosomes: B1B2B3`, the format the Jira form takes. RC-5574 had read 22 autosomes for 18 plus B1–B4.
 - A `hap3` pretext-to-asm file could pass the "no haplotype token" filters and be picked up as hap1's (or a single-hap ticket's) FASTA, chromosome list or AGP.
 
 ## [0.6.4] - 2026-11-17

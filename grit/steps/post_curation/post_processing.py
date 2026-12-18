@@ -63,6 +63,10 @@ def run_post_processing(ctx: CurationContext) -> None:
     print_step_header(ctx.ticket_id, ctx.tol_id, "Post-processing")
 
     require_workdir(ctx)
+    if ctx.forked_from:
+        raise click.UsageError(
+            f"{ctx.ticket_id} is a fork of {ctx.forked_from}'s ticket; only they can run pp."
+        )
     _refuse_chr_lists_against_jira(ctx)
 
     run_dir = (
@@ -95,7 +99,8 @@ def run_post_processing(ctx: CurationContext) -> None:
                 ctx.tracker.finish("post_processing", run_dir, "success", untracked=ctx.untracked)
             from grit.core.registry import RegistryManager
 
-            RegistryManager().mark_done(ctx.ticket_id)
+            if not ctx.foreign:  # the owner's next `grit status` marks theirs done
+                RegistryManager().mark_done(ctx.ticket_id)
         except subprocess.CalledProcessError:
             if ctx.tracker and run_dir:
                 ctx.tracker.finish("post_processing", run_dir, "failed", untracked=ctx.untracked)

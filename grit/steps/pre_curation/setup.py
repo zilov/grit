@@ -338,6 +338,19 @@ _INSECT_PREFIXES = ("ic", "il", "id")
 _NODE_LOCAL = Path("/tmp")
 
 
+def _mounts() -> list[tuple[str, str]]:
+    """Return (mount point, fs type) pairs from /proc/mounts."""
+    lines = Path("/proc/mounts").read_text().splitlines()
+    unescape = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), s)  # noqa: E731
+    return [(unescape(f[1]), f[2]) for f in map(str.split, lines)]
+
+
+def _fs_type(path: Path) -> str:
+    """Return the fs type of the longest mount point containing *path*."""
+    path = path.resolve()
+    return max((len(m), t) for m, t in _mounts() if path.is_relative_to(m))[1]
+
+
 def _check_workdir_override(registry, ticket_id: str, path: Path, *, dry_run=False) -> Path:
     """Return *path* made absolute, or raise UsageError if it can't be the ticket's new workdir."""
     path = Path(os.path.abspath(path))
@@ -354,6 +367,13 @@ def _check_workdir_override(registry, ticket_id: str, path: Path, *, dry_run=Fal
         raise click.UsageError(f"--workdir must be a new folder: {path} already exists.")
     if path.is_relative_to(_NODE_LOCAL):
         raise click.UsageError(f"--workdir must not be under {_NODE_LOCAL} (node-local): {path}")
+    # ponytail: NFS workdirs are refused because concurrent O_APPEND from several NFS clients
+    # loses records; if ever needed, write a file per record instead.
+    if not dry_run and (fs := _fs_type(path)) != "lustre":
+        raise click.UsageError(
+            f"--workdir must be on lustre (concurrent job epilogues append to its run history; "
+            f"{fs} loses appends): {path}"
+        )
     for t in tickets:
         if path.is_relative_to(t["workdir"]):
             raise click.UsageError(
@@ -453,7 +473,7 @@ def setup_cmd(ctx, workdir):
         workdir = _check_workdir_override(
             RegistryManager.for_run(state.dry_run), state.ticket, workdir, dry_run=state.dry_run
         )
-    curation_ctx = build_context(state, refresh_jira=True, workdir=workdir)
+    curation_ctx = build_context(state, refresh_jira=True, workdir=workdir, detect_owner=False)
     try:
         run_setup(curation_ctx, workdir_override=workdir)
     except Exception:

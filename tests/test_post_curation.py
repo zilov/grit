@@ -14,6 +14,7 @@ from grit.steps.post_curation import (
     run_pretext_to_asm,
     run_qv,
 )
+from tests.conftest import seed_step
 
 # ---------------------------------------------------------------------------
 # collect_outputs
@@ -727,7 +728,7 @@ def _seed_hic_run(ctx, tmp_path, status, *, job_id=None, step="hic_remapping", m
     if maps:
         (maps_dir / f"{ctx.tol_id}.hap1_hr.pretext").write_text("")
         (maps_dir / f"{ctx.tol_id}.hap1_normal.pretext").write_text("")
-    ctx.tracker._registry.append_step(
+    seed_step(
         tmp_path,
         {
             "step": step,
@@ -888,9 +889,7 @@ def test_run_hic_remapping_after_untrack_skips_until_forced(
     older = _seed_hic_run(ctx, tmp_path, "success")
     newer = older.parent / "2026-09-24T11_00_00_hap1"
     older.rename(newer)
-    ctx.tracker._registry.append_step(
-        tmp_path, {**ctx.tracker.history("hic_remapping")[-1], "run_dir": str(newer)}
-    )
+    seed_step(tmp_path, {**ctx.tracker.history("hic_remapping")[-1], "run_dir": str(newer)})
     older = _seed_hic_run(ctx, tmp_path, "success")
     ctx.tracker.untrack("hic_remapping", newer)
     fa = tmp_path / "old.fa"

@@ -1,10 +1,16 @@
 """Shared base Click command class for all grit pipeline subcommands."""
 
+import logging
+import os
 from pathlib import Path
 
 import rich_click as click
 
 from grit.core.registry import RegistryManager, complete_ticket
+
+log = logging.getLogger(__name__)
+
+USER_OPTION_HELP = "Work on this curator's ticket: their workdir, no registry."
 
 # Registered Click command names (the string passed to @click.command(...)) of
 # steps whose run_* function has an `if ctx.dry_run:` branch. Every other
@@ -76,6 +82,10 @@ class GritCommand(click.RichCommand):
             )
         self.params.insert(
             0,
+            click.Option(["--user", "-U"], default=None, metavar="USERNAME", help=USER_OPTION_HELP),
+        )
+        self.params.insert(
+            0,
             click.Option(
                 ["--untracked", "-u"],
                 is_flag=True,
@@ -119,6 +129,7 @@ class GritCommand(click.RichCommand):
         dry_run = ctx.params.pop("dry_run", False)
         untracked = ctx.params.pop("untracked", False)
         bsub_ram = ctx.params.pop("bsub_ram", None)
+        user = ctx.params.pop("user", None)
 
         if ctx.obj is not None:
             # Local --print-only ORs with the global flag
@@ -144,8 +155,21 @@ class GritCommand(click.RichCommand):
             if bsub_ram is not None:
                 ctx.obj.bsub_ram = bsub_ram
 
+            if user:
+                if self.name == "setup":
+                    raise click.UsageError("--user can't set up a ticket; its owner runs setup.")
+                ctx.obj.user = user
+                if not ctx.obj.print_only:
+                    log.warning("Writing to %s's %s history", user, ticket or ctx.obj.ticket)
+                    # setgid gives our files their group, not g+w; their cleanup rewrites them
+                    os.umask(0o002)
+
             if ticket:
-                ctx.obj.ticket = RegistryManager.for_run(ctx.obj.dry_run).resolve_ticket(ticket)
+                ctx.obj.ticket = (
+                    ticket
+                    if user
+                    else RegistryManager.for_run(ctx.obj.dry_run).resolve_ticket(ticket)
+                )
             elif ctx.obj.ticket is None:
                 # --ticket not given; try to derive from --yaml filename
                 if ctx.obj.yaml:

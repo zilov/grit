@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 class CurationResults:
     autosomes: int | None = None  # non-sex, non-unloc chromosomes
     allosomes: str = ""  # e.g. "ZW", "XY", "Z1W1W2"
+    b_chromosomes: str = ""  # e.g. "B1B2B3", the Jira form's format
     cuts: int | None = None
     breaks: int | None = None
     joins: int | None = None
@@ -45,13 +46,14 @@ class CurationResults:
 # ---------------------------------------------------------------------------
 
 
-def parse_chromosome_list(path: Path) -> tuple[int, list[str]]:
-    """Return (autosome_count, [sex_chrom_ids]) from one haplotype CSV, deduped
-    within the file. Unlocalized scaffolds (marker on either the scaffold name
-    or the chromosome label) are excluded from both counts."""
+def parse_chromosome_list(path: Path) -> tuple[int, list[str], list[str]]:
+    """Return (autosome_count, [sex_chrom_ids], [b_chrom_ids]) from one haplotype
+    CSV, deduped within the file. Unlocalized scaffolds (marker on either the
+    scaffold name or the chromosome label) are excluded from all three."""
     autosomes = 0
     seen_sex_ids: set[str] = set()
     sex_ids = []
+    b_ids: list[str] = []
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line:
@@ -63,13 +65,16 @@ def parse_chromosome_list(path: Path) -> tuple[int, list[str]]:
         chrom_id = parts[1].strip()
         if "unloc" in scaffold_name.lower() or "unloc" in chrom_id.lower():
             continue
-        if re.search(r"[XYZW]", chrom_id, re.IGNORECASE):
+        if re.fullmatch(r"B\d+", chrom_id, re.IGNORECASE):
+            if chrom_id not in b_ids:
+                b_ids.append(chrom_id)
+        elif re.search(r"[XYZW]", chrom_id, re.IGNORECASE):
             if chrom_id not in seen_sex_ids:
                 seen_sex_ids.add(chrom_id)
                 sex_ids.append(chrom_id)
         else:
             autosomes += 1
-    return autosomes, sex_ids
+    return autosomes, sex_ids, b_ids
 
 
 _SEX_SORT_ORDER = {"Z": 0, "X": 0, "W": 1, "Y": 1}
@@ -184,10 +189,11 @@ def collect_curation_results(
         csv_files = sorted(d.glob(f"{tol_id}*.chromosome.list.csv"))
         if csv_files:
             all_sex_ids: list[str] = []
+            all_b_ids: set[str] = set()
             parsed_any = False
             for csv_path in csv_files:
                 try:
-                    autosomes, sex_ids = parse_chromosome_list(csv_path)
+                    autosomes, sex_ids, b_ids = parse_chromosome_list(csv_path)
                 except Exception as e:
                     log.warning("Failed to parse chromosome list %s: %s", csv_path, e)
                     continue
@@ -195,8 +201,10 @@ def collect_curation_results(
                     r.autosomes = autosomes  # use first successfully parsed hap
                     parsed_any = True
                 all_sex_ids.extend(sex_ids)
+                all_b_ids.update(b.upper() for b in b_ids)
             if parsed_any:
                 r.allosomes = _build_allosome_string(all_sex_ids)
+                r.b_chromosomes = "".join(sorted(all_b_ids, key=lambda b: int(b[1:])))
             break
 
     # --- pretext_to_asm log (cuts / breaks / joins) ---

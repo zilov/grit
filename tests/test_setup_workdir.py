@@ -13,7 +13,7 @@ from grit.core.context import CurationContext
 from grit.core.registry import RegistryManager
 from grit.steps.pre_curation import setup as setup_mod
 from grit.steps.pre_curation.setup import _check_workdir_override, run_setup
-from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, plain
+from tests.conftest import TEST_USER_CONFIG, TEST_YAML_HAP1, plain, steps_of
 from tests.test_jira_cache import _jira
 
 DERIVED = CurationContext.from_yaml("RC-1", TEST_YAML_HAP1, TEST_USER_CONFIG).workdir
@@ -24,6 +24,12 @@ def reg(tmp_path, monkeypatch):
     monkeypatch.setattr("grit.core.registry._DEFAULT_DIR", tmp_path / "reg")
     monkeypatch.setattr(setup_mod, "_NODE_LOCAL", Path("/node-local"))
     return RegistryManager()
+
+
+@pytest.fixture(autouse=True)
+def lustre(monkeypatch):
+    """Every path is on lustre unless a test sets its own mounts."""
+    monkeypatch.setattr(setup_mod, "_mounts", lambda: [("/", "lustre")])
 
 
 @pytest.fixture
@@ -114,6 +120,27 @@ def test_check_node_local_refused(reg):
         _check_workdir_override(reg, "RC-1", Path("/node-local/me/wd"))
 
 
+@pytest.mark.parametrize(
+    "wd, ok",
+    [("/lustre/x/wd", True), ("/lustre2/wd", False), ("/nfs/a b/wd", True), ("/nfs/wd", False)],
+)
+def test_check_refuses_non_lustre_longest_mount_wins(reg, monkeypatch, wd, ok):
+    mounts = [("/", "ext4"), ("/lustre", "lustre"), ("/nfs", "nfs"), ("/nfs/a b", "lustre")]
+    monkeypatch.setattr(setup_mod, "_mounts", lambda: mounts)
+    if ok:
+        assert _check_workdir_override(reg, "RC-1", Path(wd)) == Path(wd)
+    else:
+        with pytest.raises(click.UsageError, match="must be on lustre"):
+            _check_workdir_override(reg, "RC-1", Path(wd))
+    assert _check_workdir_override(reg, "RC-1", Path(wd), dry_run=True) == Path(wd)
+
+
+def test_mounts_decodes_octal_escapes(monkeypatch):
+    monkeypatch.undo()
+    with patch.object(Path, "read_text", return_value="srv:/x /a\\040b nfs rw 0 0\n"):
+        assert setup_mod._mounts() == [("/a b", "nfs")]
+
+
 def test_check_inside_another_tickets_workdir_refused(tmp_path, reg):
     reg.add_ticket("RC-9", "x", "", tmp_path / "other")
     with pytest.raises(click.UsageError, match="inside RC-9"):
@@ -159,7 +186,7 @@ def test_step_after_setup_workdir_records_into_ticket(_setup, _scp, tmp_path, re
     assert rerun.workdir == wd
     run_dir = rerun.tracker.start("pretext_to_asm", "RC-1", "sDipInt39")
     rerun.tracker.finish("pretext_to_asm", run_dir, "success")
-    assert [s["step"] for s in reg.get_steps(wd, "pretext_to_asm")] == ["pretext_to_asm"] * 2
+    assert [s["step"] for s in steps_of(wd, "pretext_to_asm")] == ["pretext_to_asm"] * 2
 
     run_setup(rerun)  # re-run without --workdir keeps the marker
     assert reg.find_ticket("RC-1")["workdir_override"] is True

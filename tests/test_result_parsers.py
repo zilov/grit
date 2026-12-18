@@ -55,7 +55,7 @@ def test_parse_chromosome_list_dedupes_within_same_file(tmp_path):
     not caught by the scaffold-name filter) should be deduped."""
     csv = tmp_path / "hap1.chromosome.list.csv"
     csv.write_text("scaffold_1,Z\nscaffold_2,Z\nscaffold_3,1\n")
-    autosomes, sex_ids = parse_chromosome_list(csv)
+    autosomes, sex_ids, _ = parse_chromosome_list(csv)
     assert autosomes == 1
     assert sex_ids == ["Z"]
 
@@ -64,7 +64,7 @@ def test_parse_chromosome_list_excludes_unloc_marker_on_scaffold_name(tmp_path):
     """unloc marker on the auto-generated scaffold name (column 0)."""
     csv = tmp_path / "hap1.chromosome.list.csv"
     csv.write_text("SUPER_1,1\nSUPER_Z,Z\nSUPER_Z_unloc_1,Z\nSUPER_Z_unloc_2,Z\n")
-    autosomes, sex_ids = parse_chromosome_list(csv)
+    autosomes, sex_ids, _ = parse_chromosome_list(csv)
     assert autosomes == 1
     assert sex_ids == ["Z"]
 
@@ -75,7 +75,7 @@ def test_parse_chromosome_list_excludes_unloc_marker_on_chrom_label(tmp_path):
     checking the scaffold name."""
     csv = tmp_path / "hap1.chromosome.list.csv"
     csv.write_text("scaffold_1,1\nscaffold_2,Z\nscaffold_3,Zunloc10\nscaffold_4,Zunloc11\n")
-    autosomes, sex_ids = parse_chromosome_list(csv)
+    autosomes, sex_ids, _ = parse_chromosome_list(csv)
     assert autosomes == 1
     assert sex_ids == ["Z"]
 
@@ -351,3 +351,20 @@ def test_collect_curation_results_reads_busco_curated_summary_and_lineage(tmp_pa
 def test_collect_curation_results_no_busco_when_step_never_ran(tmp_path):
     tracker, workdir = _make_tracker(tmp_path)
     assert collect_curation_results(tracker, workdir, "sDipInt39").busco_summary is None
+
+
+def test_collect_curation_results_b_chromosomes_not_autosomes(tmp_path):
+    """RC-5574: B chromosomes (and their unlocs) are their own class, not autosomes."""
+    tracker, workdir = _make_tracker(tmp_path)
+
+    (workdir / "ilTheCogn1.hap1.primary.chromosome.list.csv").write_text(
+        "SUPER_1,1,yes\nSUPER_B10,B10,yes\nSUPER_B2,B2,yes\nSUPER_B2_unloc_1,B2,no\nSUPER_Z,Z,yes\n"
+    )
+    (workdir / "ilTheCogn1.hap2.primary.chromosome.list.csv").write_text(
+        "SUPER_1,1,yes\nSUPER_B2,B2,yes\nSUPER_Z,Z,yes\n"
+    )
+
+    result = collect_curation_results(tracker, workdir, "ilTheCogn1")
+    assert result.autosomes == 1
+    assert result.allosomes == "ZZ"
+    assert result.b_chromosomes == "B2B10"

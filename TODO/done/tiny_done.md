@@ -277,3 +277,18 @@ Closed items moved from `TODO/tiny.md`, oldest first.
   (e.g. 0.1) so weakly matched chromosomes still show, and bumps the
   `rename-and-orient[plots]` pin. A plot failure must not fail the job. Track
   the PDF in `_OUTPUT_SPECS` (scp tip) and add a dry-run placeholder.
+- [x] **`setup --workdir` must be on lustre** — run history is moving to an
+  append-only `<workdir>/.grit/runs.jsonl` appended by bsub epilogues from
+  several hosts; O_APPEND is atomic across lustre clients but loses records on
+  NFS. `_check_workdir_override` refuses a path whose longest `/proc/mounts`
+  prefix is not lustre (skipped under `--dry-run`).
+
+- [x] **B chromosomes on their own line** — the "Curation Results" panel
+  (`print_curation_results()` in `grit/utils/output.py`, shown by `grit status`
+  and at the end of finalize-qc) should print B chromosomes as a separate line,
+  `B chromosomes: B1B2B3` (IDs concatenated, no separator) — the format the Jira
+  form takes, for the future Jira integration. Today `parse_chromosome_list()`
+  (`grit/utils/result_parsers.py`) has no B case: a `B1` chrom ID matches no
+  `[XYZW]` and is counted as an autosome. Split them out (chrom ID `^B\d+$`,
+  case-insensitive), keep them out of the autosome count, and add a
+  `CurationResults.b_chromosomes` field; omit the line when there are none.
