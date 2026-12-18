@@ -586,3 +586,9 @@ ruff check . && ruff format .
 ```
 
 Tests use `mock_ctx` fixture (from `tests/conftest.py`) — builds `CurationContext` from fixture YAML files in `tests/fixtures/`, no Jira or filesystem access. Functions calling `subprocess` / `bsub` are mocked; tested via call inspection.
+
+**Branches and worktrees:** work happens on `dev`; `main` only gets release PRs
+and lags behind. Every feature branch and every worktree (including an agent's
+`isolation: "worktree"`) starts from `dev`, never from `main` — check with
+`git merge-base HEAD dev` and run `git rebase dev` first if it isn't. Merge back
+into `dev` with `--no-ff`.
