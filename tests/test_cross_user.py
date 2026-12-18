@@ -280,7 +280,8 @@ def test_write_asks_before_touching_their_history(alice, monkeypatch):
 def test_write_refused_without_a_yes(alice, monkeypatch, interactive, answer):
     result, last = _untrack(alice, monkeypatch, interactive, answer)
     assert result.exit_code == 2, result.output
-    assert "-U alice" in result.output or "Not writing" in result.output
+    output = click.unstyle(result.output)
+    assert "-U alice" in output or "Not writing" in output
     assert last["status"] == "success"
 
 
