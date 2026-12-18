@@ -121,3 +121,25 @@ def test_init_skips_completion_prompt_when_already_in_bashrc(tmp_path, monkeypat
     monkeypatch.setattr(init, "DEFAULT_CONFIG_PATH", config)
     result = CliRunner().invoke(cli, ["init"])
     assert "bashrc" not in result.output
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "grit find-reference --local ",
+        "grit fastga -r ",
+        "grit busco-synteny --reference ",
+        "grit blast-target --headers ",
+    ],
+)
+def test_path_options_complete_files(reg_dir, words):
+    result = CliRunner().invoke(
+        cli,
+        env={
+            "_GRIT_COMPLETE": "bash_complete",
+            "COMP_WORDS": words,
+            "COMP_CWORD": str(len(words.split())),
+        },
+        prog_name="grit",
+    )
+    assert result.output.split() == ["file,"]

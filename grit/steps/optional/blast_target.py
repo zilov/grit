@@ -102,6 +102,7 @@ def run_blast_target(ctx: CurationContext, headers: list[str]) -> None:
 @click.command("blast-target", cls=GritCommand)
 @click.option(
     "--headers",
+    type=click.Path(),
     required=True,
     help="File with one header per line, or a quoted comma-separated list "
     "(original.fa names, any haplotype). Large scaffolds make the blast slow.",

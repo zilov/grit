@@ -295,3 +295,6 @@ Closed items moved from `TODO/tiny.md`, oldest first.
 - [x] **`grit init` repeats the completion prompt** — once `~/.bashrc` has the
   grit completion line, `init` skips the question and the "Already in
   ~/.bashrc." message (`init.completion_enabled()`).
+- [x] **Tab completes paths** — `find-reference --local`, `fastga`/`busco-synteny
+  --reference` and `blast-target --headers` were plain text options, so bash
+  completion offered nothing; they are `click.Path()` now.

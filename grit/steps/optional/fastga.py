@@ -281,6 +281,7 @@ def run_fastga_stats(ctx: CurationContext) -> None:
 @click.option(
     "--reference",
     "-r",
+    type=click.Path(),
     default=None,
     help="Path to reference FASTA (overrides auto-search in workdir/reference/).",
 )
